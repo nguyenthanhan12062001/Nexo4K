@@ -1,0 +1,43 @@
+name: "Nexo4K Android Toolchain Setup"
+description: "Configures JDK 21, Python 3.11, Gradle cache, and exact Android SDK/NDK/CMake toolchain without upgrading project versions."
+inputs:
+  install-android-sdk:
+    description: "Whether to install Android SDK 37, NDK 28.2.13676358, and CMake 3.22.1"
+    required: false
+    default: "true"
+  python-version:
+    description: "Python version for CI governance scripts"
+    required: false
+    default: "3.11"
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Python
+      uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Setup JDK 21 (Temurin)
+      uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+      with:
+        distribution: "temurin"
+        java-version: "21"
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@94baf225fe0a508e581a564467443d0e2379123b # v4.3.0
+      with:
+        gradle-home-cache-cleanup: true
+
+    - name: Install Android SDK, NDK, and CMake
+      if: inputs.install-android-sdk == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+        yes | "$SDKMANAGER" --licenses >/dev/null || true
+        "$SDKMANAGER" --install \
+          "platform-tools" \
+          "platforms;android-37" \
+          "build-tools;37.0.0" \
+          "ndk;28.2.13676358" \
+          "cmake;3.22.1"

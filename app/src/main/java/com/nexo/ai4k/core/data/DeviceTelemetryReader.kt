@@ -1,0 +1,146 @@
+package com.nexo.ai4k.core.data
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.os.BatteryManager
+import android.os.Build
+import com.nexo.ai4k.core.model.GpuBackend
+import com.nexo.ai4k.core.model.SocProfile
+
+object DeviceTelemetryReader {
+    fun readUsedRamGb(context: Context): Float {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return 0f
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val usedBytes = (info.totalMem - info.availMem).coerceAtLeast(0L)
+        return usedBytes / (1024f * 1024f * 1024f)
+    }
+
+    fun readTotalRamGb(context: Context): Float {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return 8f
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return (info.totalMem / (1024f * 1024f * 1024f)).coerceAtLeast(1f)
+    }
+
+    fun readTemperatureCelsius(context: Context): Int {
+        val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 350) ?: 350
+        return (tenths / 10f).toInt()
+    }
+
+    fun readGpuLabel(): String {
+        val hardware = Build.HARDWARE.orEmpty()
+        val board = Build.BOARD.orEmpty()
+        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Build.SOC_MODEL.orEmpty()
+        } else {
+            ""
+        }
+        return when {
+            isSm7325(soc, board, hardware) -> "Adreno 642L"
+            soc.contains("SM", ignoreCase = true) || hardware.contains("qcom", ignoreCase = true) -> "Adreno"
+            soc.contains("MT", ignoreCase = true) || hardware.contains("mt", ignoreCase = true) -> "Mali"
+            else -> Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "CPU" }
+        }
+    }
+
+    /**
+     * Full-throughput worker count across ALL online CPU cores (up to 8 on Snapdragon 778G
+     * Kryo 670: 1× A78 Prime + 3× A78 Gold + 4× A55 Silver via dynamic work-stealing).
+     */
+    fun readMaxWorkerCount(): Int =
+        Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
+
+    fun isCurrentDeviceSnapdragon778G(): Boolean {
+        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
+        return isSm7325(soc, Build.BOARD.orEmpty(), Build.HARDWARE.orEmpty())
+    }
+
+    fun detectSocProfile(context: Context, hasNeon: Boolean): SocProfile {
+        val socRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
+        val board = Build.BOARD.orEmpty()
+        val hardware = Build.HARDWARE.orEmpty()
+        val is778g = isSm7325(socRaw, board, hardware)
+        val isQcom = is778g ||
+            socRaw.contains("SM", ignoreCase = true) ||
+            socRaw.contains("QCM", ignoreCase = true) ||
+            hardware.contains("qcom", ignoreCase = true) ||
+            board.contains("yupik", ignoreCase = true) ||
+            board.contains("lahaina", ignoreCase = true)
+
+        val chipLabel = when {
+            is778g && socRaw.contains("AE", ignoreCase = true) -> "Snapdragon 778G+ ($socRaw)"
+            is778g -> "Snapdragon 778G (${socRaw.ifBlank { "SM7325" }})"
+            socRaw.isNotBlank() && !socRaw.equals("unknown", ignoreCase = true) -> socRaw
+            hardware.isNotBlank() -> "$hardware ($board)".trim()
+            else -> Build.MODEL.orEmpty().ifBlank { "Android" }
+        }
+
+        val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" }
+        val totalRam = readTotalRamGb(context)
+        val tempC = readTemperatureCelsius(context)
+        val workers = readMaxWorkerCount()
+
+        val recommendedTile = when {
+            totalRam >= 7.0f -> 1024 // Peak throughput: fewer passes across 8GB RAM / Adreno 642L
+            totalRam >= 5.0f -> 512
+            else -> 384
+        }
+        val recommendedBackend = when {
+            isQcom -> GpuBackend.NCNN_VULKAN
+            hasNeon -> GpuBackend.MNN_OPENCL
+            else -> GpuBackend.CPU_FALLBACK
+        }
+
+        return SocProfile(
+            chipLabel = chipLabel,
+            abiLabel = abi,
+            isSnapdragon778G = is778g,
+            isQualcomm = isQcom,
+            hasNeon = hasNeon,
+            totalRamGb = totalRam,
+            temperatureCelsius = tempC,
+            optimalWorkers = workers,
+            thermalThrottled = false,
+            recommendedTileSize = recommendedTile,
+            recommendedBackend = recommendedBackend,
+            preferredVideoEncoder = detectPreferredVideoEncoderName(),
+        )
+    }
+
+    private fun isSm7325(soc: String, board: String, hardware: String): Boolean {
+        val combined = "$soc $board $hardware"
+        return combined.contains("SM7325", ignoreCase = true) ||
+            combined.contains("yupik", ignoreCase = true) ||
+            combined.contains("QCM6490", ignoreCase = true) ||
+            combined.contains("lahaina", ignoreCase = true) && soc.contains("7325", ignoreCase = true)
+    }
+
+    private fun detectPreferredVideoEncoderName(): String {
+        val infos = runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos }.getOrNull()
+            ?: return "H.264/AVC"
+        val hevcEncoders = infos.filter { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }
+        }
+        val qcomHevc = hevcEncoders.firstOrNull { isQualcommCodec(it.name) }
+        if (qcomHevc != null) return qcomHevc.name
+        if (hevcEncoders.isNotEmpty()) return hevcEncoders.first().name
+
+        val avcEncoders = infos.filter { info ->
+            info.isEncoder && info.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) }
+        }
+        val qcomAvc = avcEncoders.firstOrNull { isQualcommCodec(it.name) }
+        return qcomAvc?.name ?: avcEncoders.firstOrNull()?.name ?: "H.264/AVC"
+    }
+
+    fun isQualcommCodec(name: String): Boolean =
+        name.startsWith("c2.qti.", ignoreCase = true) ||
+            name.startsWith("OMX.qcom.", ignoreCase = true)
+}

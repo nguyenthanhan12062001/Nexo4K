@@ -1,0 +1,75 @@
+name: "Android CI"
+
+on:
+  pull_request:
+    branches:
+      - "main"
+      - "develop"
+      - "beta"
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  push:
+    branches:
+      - "main"
+      - "develop"
+      - "beta"
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-and-ci:
+    name: "Validate, Debug Build & Unit Tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Android toolchain
+        uses: ./.github/actions/android-setup
+        with:
+          install-android-sdk: "true"
+
+      - name: Validate workflows & governance rules
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/workflow_lifecycle.py validate
+
+      - name: Validate version.json against full Git history
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :validateAppVersion -PverifyGitVersionHistory=true --no-daemon
+
+      - name: Assemble Debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:assembleDebug --no-daemon
+
+      - name: Run local JVM & Robolectric unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Write CI provenance
+        if: always()
+        uses: ./.github/actions/write-provenance
+        with:
+          channel: "stable"
+          workflow-file: ".github/workflows/ci.yml"
+          job-result: ${{ job.status }}

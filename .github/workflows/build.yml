@@ -1,0 +1,45 @@
+name: "Manual Build Artifacts"
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Version channel from version.json"
+        required: true
+        type: choice
+        options:
+          - stable
+          - beta
+      build_type:
+        description: "Build variant"
+        required: true
+        type: choice
+        options:
+          - debug
+          - release
+      artifact_type:
+        description: "Artifact format"
+        required: true
+        type: choice
+        options:
+          - apk
+          - aab
+          - both
+
+permissions:
+  contents: read
+
+jobs:
+  build_artifacts:
+    uses: ./.github/workflows/reusable-android-build.yml
+    with:
+      channel: ${{ inputs.channel }}
+      build_type: ${{ inputs.build_type }}
+      artifact_type: ${{ inputs.artifact_type }}
+      verify_tag_not_exists: false
+      artifact_name: "nexo4k-${{ inputs.channel }}-${{ inputs.build_type }}-${{ github.run_number }}"
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}

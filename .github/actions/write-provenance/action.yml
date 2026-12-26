@@ -1,0 +1,48 @@
+name: "Write Build & Release Provenance"
+description: "Records Workflow version, source commit SHA, Git ref, app versionName/versionCode, pinned external actions, job result, and artifact checksums."
+inputs:
+  channel:
+    description: "App release channel (stable or beta)"
+    required: false
+    default: "stable"
+  workflow-file:
+    description: "Workflow file identifier"
+    required: true
+  job-result:
+    description: "Result status of the executing job"
+    required: false
+    default: "success"
+  output-path:
+    description: "Output JSON path for provenance manifest"
+    required: false
+    default: ".build-provenance/build-provenance.json"
+  artifact-dir:
+    description: "Optional directory containing built APK/AAB/checksum files to hash"
+    required: false
+    default: ""
+runs:
+  using: "composite"
+  steps:
+    - name: Generate provenance manifest and summary
+      shell: bash
+      env:
+        PROV_CHANNEL: ${{ inputs.channel }}
+        PROV_WF_FILE: ${{ inputs.workflow-file }}
+        PROV_JOB_RESULT: ${{ inputs.job-result }}
+        PROV_OUT: ${{ inputs.output-path }}
+        PROV_ART_DIR: ${{ inputs.artifact-dir }}
+      run: |
+        set -euo pipefail
+        EXTRA_ARGS=()
+        if [ -n "$PROV_ART_DIR" ] && [ -d "$PROV_ART_DIR" ]; then
+          while IFS= read -r -d '' f; do
+            EXTRA_ARGS+=(--artifact "$f")
+          done < <(find "$PROV_ART_DIR" -maxdepth 1 -type f \( -name "*.apk" -o -name "*.aab" -o -name "SHA256SUMS.txt" \) -print0)
+        fi
+        python3 scripts/ci/release_tools.py provenance \
+          --channel "$PROV_CHANNEL" \
+          --workflow-file "$PROV_WF_FILE" \
+          --job-result "$PROV_JOB_RESULT" \
+          --out "$PROV_OUT" \
+          --write-summary \
+          "${EXTRA_ARGS[@]}"

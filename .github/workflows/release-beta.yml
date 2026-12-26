@@ -1,0 +1,164 @@
+name: "Release Beta"
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_tag:
+        description: "Expected Beta tag (e.g. v1.1.0-beta.1) matching version.json"
+        required: true
+        type: string
+      artifact_type:
+        description: "Artifacts to build for Beta"
+        required: false
+        type: choice
+        options:
+          - apk
+          - both
+        default: "apk"
+      dry_run:
+        description: "Validate and build only without creating Git tag or GitHub Pre-release"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-beta
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: "Validate Beta version, workflows & tags"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version_name: ${{ steps.check.outputs.version_name }}
+      version_code: ${{ steps.check.outputs.version_code }}
+      release_tag: ${{ steps.check.outputs.release_tag }}
+      source_commit: ${{ steps.check.outputs.source_commit }}
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK, Python, and Gradle
+        uses: ./.github/actions/android-setup
+        with:
+          install-android-sdk: "false"
+
+      - name: Validate workflows & governance
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/workflow_lifecycle.py validate
+
+      - name: Validate Beta version.json & tag uniqueness
+        id: check
+        shell: bash
+        env:
+          IN_EXPECTED_TAG: ${{ inputs.expected_tag }}
+        run: |
+          set -euo pipefail
+          ./gradlew :validateAppVersion -PreleaseChannel=beta -PverifyGitVersionHistory=true -PverifyTagNotExists=true --no-daemon
+          META_JSON="$(python3 scripts/ci/release_tools.py verify-readiness --channel beta --expected-tag "$IN_EXPECTED_TAG")"
+          echo "$META_JSON"
+          echo "version_name=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["versionName"])' "$META_JSON")" >> "$GITHUB_OUTPUT"
+          echo "version_code=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["versionCode"])' "$META_JSON")" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["tag"])' "$META_JSON")" >> "$GITHUB_OUTPUT"
+          echo "source_commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: "Build Signed Beta Artifacts"
+    needs: validate
+    uses: ./.github/workflows/reusable-android-build.yml
+    with:
+      channel: "beta"
+      build_type: "release"
+      artifact_type: ${{ inputs.artifact_type }}
+      verify_tag_not_exists: true
+      artifact_name: "nexo4k-beta-${{ needs.validate.outputs.release_tag }}"
+    secrets:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+
+  publish:
+    name: "Tag & Publish Beta Pre-release (keeps Stable Latest)"
+    needs:
+      - validate
+      - build
+    if: inputs.dry_run == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout full Git history at validated commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.validate.outputs.source_commit }}
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Download signed Beta artifacts
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: "nexo4k-beta-${{ needs.validate.outputs.release_tag }}"
+          path: "${{ runner.temp }}/beta-assets"
+
+      - name: Prepare Beta-only release notes
+        shell: bash
+        env:
+          VER_NAME: ${{ needs.validate.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_tools.py changelog-entry \
+            --channel beta \
+            --version "$VER_NAME" \
+            --out "${RUNNER_TEMP}/BETA_RELEASE_NOTES.md"
+
+      - name: Create annotated tag & publish GitHub Pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.validate.outputs.release_tag }}
+          VER_NAME: ${{ needs.validate.outputs.version_name }}
+          VER_CODE: ${{ needs.validate.outputs.version_code }}
+          SRC_COMMIT: ${{ needs.validate.outputs.source_commit }}
+        run: |
+          set -euo pipefail
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Remote tag ${TAG} already exists. Refusing duplicate Beta release." >&2
+            exit 1
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release ${TAG} already exists. Refusing duplicate Beta release." >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$SRC_COMMIT" -m "Nexo4K Beta ${VER_NAME} (code ${VER_CODE})"
+          git push origin "refs/tags/${TAG}"
+          gh release create "$TAG" "${RUNNER_TEMP}/beta-assets/"* \
+            --title "Nexo4K ${VER_NAME} (Beta)" \
+            --notes-file "${RUNNER_TEMP}/BETA_RELEASE_NOTES.md" \
+            --verify-tag \
+            --prerelease \
+            --latest=false
+
+      - name: Write publish provenance
+        if: always()
+        uses: ./.github/actions/write-provenance
+        with:
+          channel: "beta"
+          workflow-file: ".github/workflows/release-beta.yml"
+          job-result: ${{ job.status }}
+          output-path: "${{ runner.temp }}/publish-beta-provenance.json"

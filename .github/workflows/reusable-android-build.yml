@@ -1,0 +1,182 @@
+name: "Reusable Android Build"
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "App release channel (stable or beta)"
+        required: true
+        type: string
+      build_type:
+        description: "Build type (debug or release)"
+        required: true
+        type: string
+      artifact_type:
+        description: "Artifact to produce (apk, aab, or both)"
+        required: false
+        type: string
+        default: "both"
+      verify_tag_not_exists:
+        description: "Fail if active release tag already exists in Git"
+        required: false
+        type: boolean
+        default: false
+      artifact_name:
+        description: "Uploaded artifact bundle name"
+        required: false
+        type: string
+        default: "nexo4k-build-artifacts"
+    secrets:
+      RELEASE_KEYSTORE_BASE64:
+        required: false
+      RELEASE_STORE_PASSWORD:
+        required: false
+      RELEASE_KEY_PASSWORD:
+        required: false
+      RELEASE_KEY_ALIAS:
+        required: false
+    outputs:
+      version_name:
+        description: "Resolved app versionName from version.json"
+        value: ${{ jobs.build.outputs.version_name }}
+      version_code:
+        description: "Resolved app versionCode from version.json"
+        value: ${{ jobs.build.outputs.version_code }}
+      release_tag:
+        description: "Resolved app release tag from version.json"
+        value: ${{ jobs.build.outputs.release_tag }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: "Build ${{ inputs.channel }} ${{ inputs.build_type }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      version_name: ${{ steps.meta.outputs.version_name }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Android toolchain
+        uses: ./.github/actions/android-setup
+        with:
+          install-android-sdk: "true"
+
+      - name: Validate version.json & extract metadata
+        id: meta
+        shell: bash
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_VERIFY_TAG: ${{ inputs.verify_tag_not_exists }}
+        run: |
+          set -euo pipefail
+          EXTRA_PROP=""
+          if [ "$IN_VERIFY_TAG" = "true" ]; then
+            EXTRA_PROP="-PverifyTagNotExists=true"
+          fi
+          ./gradlew :validateAppVersion -PreleaseChannel="$IN_CHANNEL" -PverifyGitVersionHistory=true $EXTRA_PROP --no-daemon
+          INFO_JSON="$(./gradlew -q :printVersionInfo -PreleaseChannel="$IN_CHANNEL" --no-daemon)"
+          VERSION_NAME="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["versionName"] or "")' "$INFO_JSON")"
+          VERSION_CODE="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["versionCode"] or "")' "$INFO_JSON")"
+          RELEASE_TAG="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["tag"] or "")' "$INFO_JSON")"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify & decode release signing secrets into RUNNER_TEMP
+        if: inputs.build_type == 'release'
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/release_tools.py verify-secrets --expected-alias "upload"
+          KEYSTORE_FILE="${RUNNER_TEMP}/upload-key.jks"
+          printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+
+      - name: Build Android artifacts
+        shell: bash
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_BUILD_TYPE: ${{ inputs.build_type }}
+          IN_ARTIFACT_TYPE: ${{ inputs.artifact_type }}
+          STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export KEYSTORE_PATH="${RUNNER_TEMP}/upload-key.jks"
+          TASKS=()
+          if [ "$IN_BUILD_TYPE" = "debug" ]; then
+            TASKS+=(":app:assembleDebug")
+          else
+            if [ "$IN_ARTIFACT_TYPE" = "apk" ] || [ "$IN_ARTIFACT_TYPE" = "both" ]; then
+              TASKS+=(":app:assembleRelease")
+            fi
+            if [ "$IN_ARTIFACT_TYPE" = "aab" ] || [ "$IN_ARTIFACT_TYPE" = "both" ]; then
+              TASKS+=(":app:bundleRelease")
+            fi
+          fi
+          ./gradlew "${TASKS[@]}" -PreleaseChannel="$IN_CHANNEL" -PverifyGitVersionHistory=true --no-daemon
+
+      - name: Collect artifacts & generate SHA256SUMS.txt
+        shell: bash
+        env:
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_BUILD_TYPE: ${{ inputs.build_type }}
+          VER_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/nexo-dist"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+          if [ "$IN_BUILD_TYPE" = "debug" ]; then
+            for f in app/build/outputs/apk/debug/*.apk; do
+              [ -f "$f" ] && cp "$f" "$OUT_DIR/Nexo4K-${VER_NAME}-${IN_CHANNEL}-debug.apk"
+            done
+          else
+            for f in app/build/outputs/apk/release/*.apk; do
+              [ -f "$f" ] && cp "$f" "$OUT_DIR/Nexo4K-${VER_NAME}-${IN_CHANNEL}.apk"
+            done
+            for f in app/build/outputs/bundle/release/*.aab; do
+              [ -f "$f" ] && cp "$f" "$OUT_DIR/Nexo4K-${VER_NAME}-${IN_CHANNEL}.aab"
+            done
+          fi
+          (cd "$OUT_DIR" && sha256sum * > SHA256SUMS.txt)
+
+      - name: Write build provenance
+        if: always()
+        uses: ./.github/actions/write-provenance
+        with:
+          channel: ${{ inputs.channel }}
+          workflow-file: ".github/workflows/reusable-android-build.yml"
+          job-result: ${{ job.status }}
+          output-path: "${{ runner.temp }}/nexo-dist/build-provenance.json"
+          artifact-dir: "${{ runner.temp }}/nexo-dist"
+
+      - name: Remove temporary signing keystore
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f "${RUNNER_TEMP}/upload-key.jks" ]; then
+            shred -u "${RUNNER_TEMP}/upload-key.jks" 2>/dev/null || rm -f "${RUNNER_TEMP}/upload-key.jks"
+          fi
+
+      - name: Upload built artifacts & provenance
+        uses: actions/upload-artifact@4cec3d8aa04e39d1a68397de0c4cd6fb9dce8ec1 # v4.6.1
+        with:
+          name: ${{ inputs.artifact_name }}
+          path: ${{ runner.temp }}/nexo-dist/*
+          retention-days: 30
+          if-no-files-found: error

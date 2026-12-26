@@ -1,0 +1,79 @@
+name: "Rollback Workflows Independently"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: "Workflow milestone tag (e.g. wf-v1.0.0) or commit SHA to restore"
+        required: true
+        type: string
+      dry_run:
+        description: "Preview restored files & diff without creating a rollback branch"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-rollback
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    name: "Restore tracked CI/workflow files only"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Preview independent workflow rollback
+        shell: bash
+        env:
+          TARGET_REF: ${{ inputs.target_ref }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/workflow_lifecycle.py rollback --to "$TARGET_REF"
+
+      - name: Apply rollback on isolated branch & open Pull Request
+        if: inputs.dry_run == false
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_REF: ${{ inputs.target_ref }}
+          BASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          BEFORE_SHA="$(git rev-parse HEAD)"
+          SAFE_REF="$(echo "$TARGET_REF" | tr -c 'A-Za-z0-9._-' '-')"
+          BRANCH="rollback/wf-${SAFE_REF}-${GITHUB_RUN_NUMBER}"
+          git checkout -b "$BRANCH"
+          python3 scripts/ci/workflow_lifecycle.py rollback --to "$TARGET_REF" --apply
+          python3 scripts/ci/workflow_lifecycle.py validate
+          if git diff --quiet && [ -z "$(git ls-files --others --exclude-standard)" ]; then
+            echo "No workflow differences detected relative to ${TARGET_REF}."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows .github/actions .github/workflow-registry.json scripts/ci version.schema.json
+          git commit -m "ci: rollback workflows to ${TARGET_REF} (from ${BEFORE_SHA:0:8})"
+          AFTER_SHA="$(git rev-parse HEAD)"
+          git push origin "$BRANCH"
+          gh pr create \
+            --base "$BASE_BRANCH" \
+            --head "$BRANCH" \
+            --title "ci: rollback workflows to ${TARGET_REF}" \
+            --body "Independent workflow rollback generated without touching app source or Git tags.\n\n- **Before commit:** \`${BEFORE_SHA}\`\n- **After commit:** \`${AFTER_SHA}\`\n- **Restored from:** \`${TARGET_REF}\`"

@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "registryId": "nexo4k-ci-workflows",
+  "tagPrefix": "wf-v",
+  "currentWorkflowVersion": "1.0.0",
+  "currentMilestoneTag": "wf-v1.0.0",
+  "compatibleAppVersionRange": ">=1.0.0",
+  "toolchain": {
+    "gradle": "9.3.1",
+    "agp": "9.1.1",
+    "kotlin": "2.4.21",
+    "jdk": "21",
+    "compileSdk": 37,
+    "buildTools": "37.0.0",
+    "ndk": "28.2.13676358",
+    "cmake": "3.22.1"
+  },
+  "trackedPaths": [
+    ".github/workflows/",
+    ".github/actions/",
+    ".github/workflow-registry.json",
+    "scripts/ci/",
+    "version.schema.json"
+  ],
+  "allowedSecrets": [
+    "RELEASE_KEYSTORE_BASE64",
+    "RELEASE_STORE_PASSWORD",
+    "RELEASE_KEY_PASSWORD",
+    "RELEASE_KEY_ALIAS",
+    "GITHUB_TOKEN"
+  ],
+  "expectedReleaseKeyAlias": "upload",
+  "governanceRules": {
+    "patch": "Sửa lỗi YAML nhỏ, chỉnh cache/timeout/log hoặc cập nhật tài liệu nội bộ không đổi đầu vào/đầu ra hay quyền. Không bắt buộc gắn tag wf-v* mới cho từng lần sửa nhỏ.",
+    "minor": "Bổ sung workflow, job, step kiểm tra, artifact phụ trợ hoặc composite action mới nhưng giữ nguyên tương thích ngược với các bản source và quy trình phát hành cũ.",
+    "major": "Thay đổi phá vỡ tương thích: xóa/đổi tên workflow hoặc job phát hành, đổi inputs/outputs/secrets của workflow_call, nâng quyền permissions, hoặc thay đổi quy trình ký số/tag/release."
+  },
+  "workflows": {
+    ".github/workflows/workflow-validation.yml": {
+      "role": "validation",
+      "breakingSensitive": true,
+      "maxPermissions": { "contents": "read" }
+    },
+    ".github/workflows/ci.yml": {
+      "role": "ci",
+      "breakingSensitive": true,
+      "maxPermissions": { "contents": "read" }
+    },
+    ".github/workflows/reusable-android-build.yml": {
+      "role": "reusable-build",
+      "breakingSensitive": true,
+      "maxPermissions": { "contents": "read" }
+    },
+    ".github/workflows/build.yml": {
+      "role": "build",
+      "breakingSensitive": false,
+      "maxPermissions": { "contents": "read" }
+    },
+    ".github/workflows/release-stable.yml": {
+      "role": "release-stable",
+      "breakingSensitive": true,
+      "concurrencyGroup": "release-stable",
+      "maxPermissions": { "contents": "write" }
+    },
+    ".github/workflows/release-beta.yml": {
+      "role": "release-beta",
+      "breakingSensitive": true,
+      "concurrencyGroup": "release-beta",
+      "maxPermissions": { "contents": "write" }
+    },
+    ".github/workflows/workflow-tag.yml": {
+      "role": "workflow-governance",
+      "breakingSensitive": true,
+      "concurrencyGroup": "workflow-tag",
+      "maxPermissions": { "contents": "write" }
+    },
+    ".github/workflows/workflow-rollback.yml": {
+      "role": "workflow-rollback",
+      "breakingSensitive": true,
+      "concurrencyGroup": "workflow-rollback",
+      "maxPermissions": { "contents": "write", "pull-requests": "write" }
+    }
+  },
+  "milestones": [
+    {
+      "workflowVersion": "1.0.0",
+      "tag": "wf-v1.0.0",
+      "changeType": "major",
+      "date": "2026-12-26",
+      "summary": "Khởi tạo kiến trúc CI/CD tách biệt hoàn toàn với phiên bản ứng dụng: validation, CI, reusable build, release Stable/Beta độc lập, provenance, milestone tagging (wf-v*) và rollback độc lập.",
+      "affectsJobs": ["validate", "ci-build-test", "build-android", "publish-stable", "publish-beta", "tag-workflow", "rollback-workflow"],
+      "breakingChanges": [],
+      "compatibleWithPreviousSource": true
+    }
+  ]
+}

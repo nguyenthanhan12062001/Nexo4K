@@ -1,0 +1,304 @@
+<resources>
+    <string name="app_name">Nexo4K</string>
+    <string name="app_subtitle">Nâng Cấp Ảnh &amp; Video AI (Offline)</string>
+    <string name="app_author">Nguyen Thanh An</string>
+    <string name="app_version_value">1.0.0</string>
+    <string name="app_slogan">Cùng Nexo4K, lưu giữ những khoảnh khắc đẹp nhất!</string>
+    <string name="app_android_req">Android 13+</string>
+
+    <!-- Common -->
+    <string name="cd_back">Quay lại</string>
+    <string name="cd_logo">Logo Nexo4K</string>
+    <string name="cd_search">Tìm kiếm dự án</string>
+    <string name="cd_notifications">Thông báo</string>
+    <string name="cd_more_options">Tùy chọn khác</string>
+    <string name="cd_save">Lưu</string>
+    <string name="cd_share">Chia sẻ ảnh</string>
+    <string name="cd_settings">Cài đặt</string>
+    <string name="cd_fullscreen">Toàn màn hình</string>
+    <string name="cd_play_pause">Phát hoặc tạm dừng</string>
+    <string name="cd_close">Đóng</string>
+    <string name="action_confirm">Xác nhận</string>
+    <string name="action_cancel">Hủy</string>
+    <string name="action_delete">Xóa</string>
+    <string name="action_rename">Đổi tên</string>
+    <string name="action_retry">Thử lại</string>
+    <string name="action_ok">Đóng</string>
+    <string name="action_todo_notice">Tính năng sẽ được tích hợp ở giai đoạn tiếp theo</string>
+
+    <!-- Bottom Nav -->
+    <string name="nav_projects">Dự án</string>
+    <string name="nav_photo">Studio Ảnh</string>
+    <string name="nav_video">Studio Video</string>
+    <string name="nav_settings">Cài đặt</string>
+
+    <!-- Welcome -->
+    <string name="welcome_description">Làm đẹp hình ảnh, nâng tầm video.\nHoàn toàn offline, nhanh chóng, mạnh mẽ!</string>
+    <string name="welcome_cta">Bắt đầu ngay</string>
+    <string name="cd_welcome_bg">Phong cảnh hoàng hôn tím với hoa anh đào và tháp cổ</string>
+
+    <!-- Projects -->
+    <string name="projects_subtitle">Dự án của tôi</string>
+    <string name="projects_create_button">+ Tạo dự án mới</string>
+    <string name="projects_search_hint">Tìm theo tên dự án…</string>
+    <string name="projects_filter_all">Tất cả (%1$d)</string>
+    <string name="projects_filter_photo">Ảnh (%1$d)</string>
+    <string name="projects_filter_video">Video (%1$d)</string>
+    <string name="projects_type_photo">Ảnh</string>
+    <string name="projects_type_video">Video</string>
+    <string name="projects_file_count_photo">%1$d ảnh</string>
+    <string name="projects_file_count_video">%1$d video</string>
+    <string name="projects_empty_title">Chưa có dự án nào</string>
+    <string name="projects_empty_desc">Nhấn “+ Tạo dự án mới” để bắt đầu nâng cấp ảnh hoặc video offline.</string>
+    <string name="projects_loading">Đang tải dự án…</string>
+    <string name="projects_error">Không thể tải danh sách dự án.</string>
+    <string name="projects_create_dialog_title">Tạo dự án mới</string>
+    <string name="projects_create_photo">Chọn ảnh (Studio Ảnh)</string>
+    <string name="projects_create_video">Chọn video (Studio Video)</string>
+    <string name="projects_rename_dialog_title">Đổi tên dự án</string>
+    <string name="projects_rename_hint">Tên dự án</string>
+    <string name="projects_delete_dialog_title">Xóa dự án?</string>
+    <string name="projects_delete_dialog_msg">Bạn chắc chắn muốn xóa “%1$s”? Thao tác này không thể hoàn tác.</string>
+    <string name="projects_notifications_title">Thông báo</string>
+    <string name="projects_notifications_body">Nexo4K đang chạy ở chế độ giao diện mẫu (offline). Bộ xử lý AI C++/MNN sẽ được kết nối ở giai đoạn sau.</string>
+
+    <!-- Time Helpers -->
+    <string name="time_today">Hôm nay, %1$s</string>
+    <string name="time_yesterday">Hôm qua, %1$s</string>
+
+    <!-- Photo Studio -->
+    <string name="photo_title">Studio Ảnh</string>
+    <string name="photo_before">Trước</string>
+    <string name="photo_after">Sau</string>
+    <string name="photo_content_type">Loại nội dung</string>
+    <string name="photo_content_auto">Tự động</string>
+    <string name="photo_content_landscape">Đời thường\n&amp; Phong cảnh</string>
+    <string name="photo_content_portrait">Chân dung\n&amp; Ảnh cũ</string>
+    <string name="photo_content_anime">Anime &amp;\nGame</string>
+    <string name="photo_level_title">Mức độ làm đẹp</string>
+    <string name="photo_level_natural">Tự nhiên</string>
+    <string name="photo_level_better">Đẹp hơn</string>
+    <string name="photo_level_recreate">Tái tạo chi tiết</string>
+    <string name="photo_row_ai">AI nâng cao</string>
+    <string name="photo_row_hdr">HDR &amp; Màu sắc</string>
+    <string name="photo_row_compare">So sánh ảnh</string>
+    <string name="photo_row_export">Xuất ảnh</string>
+    <string name="photo_process_cta">Xử lý ảnh ngay</string>
+    <string name="photo_saved_msg">Đã lưu cấu hình dự án ảnh</string>
+    <string name="photo_pick_media">Đổi ảnh</string>
+    <string name="photo_sheet_sharpness">Độ nét</string>
+    <string name="photo_sheet_denoise">Khử nhiễu</string>
+    <string name="photo_sheet_denoising_strength">Mức tái tạo (Denoising)</string>
+    <string name="photo_sheet_codeformer">Độ giống mặt gốc (CodeFormer w)</string>
+    <string name="photo_sheet_controlnet">Giữ bố cục gốc (ControlNet)</string>
+    <string name="photo_sheet_hdr">HDR / Tương phản</string>
+    <string name="photo_sheet_clarity">Clarity (Nổi khối)</string>
+    <string name="photo_sheet_bloom">Bloom / Glow</string>
+    <string name="photo_sheet_deband">Deband (Khử sọc màu)</string>
+    <string name="photo_sheet_vibrance">Vibrance (Độ tươi)</string>
+    <string name="photo_sheet_reset">Đặt lại mặc định</string>
+    <string name="photo_export_resolution">Độ phân giải</string>
+    <string name="photo_export_format">Định dạng</string>
+    <string name="photo_export_quality">Chất lượng nén (%1$d%%)</string>
+    <string name="photo_compare_hint">Kéo thanh trượt ngang để so sánh Trước và Sau</string>
+    <string name="cd_photo_preview">Ảnh xem trước trong Studio Ảnh</string>
+    <string name="cd_photo_result">Kết quả xem trước sau khi nâng cấp</string>
+
+    <!-- Video Studio -->
+    <string name="video_title">Studio Video</string>
+    <string name="video_features_title">Tính năng nâng cấp</string>
+    <string name="video_feat_sharpen">Làm nét, khử sọc màu</string>
+    <string name="video_feat_hdr">Tăng HDR</string>
+    <string name="video_feat_interpolate">Nội suy 30fps → 60fps</string>
+    <string name="video_row_hevc">Xuất HEVC 10-bit\n(giữ nguyên âm thanh)</string>
+    <string name="video_process_cta">Bắt đầu xử lý</string>
+    <string name="video_extract_title">Trích khung hình</string>
+    <string name="video_extract_cta">Lấy ảnh từ video</string>
+    <string name="video_extract_done">Đã trích khung hình và mở sang Studio Ảnh</string>
+    <string name="video_pick_media">Đổi video</string>
+    <string name="video_fullscreen_msg">Chế độ xem toàn màn hình (mô phỏng)</string>
+    <string name="video_hevc_sheet_title">Tùy chọn xuất Video</string>
+    <string name="video_hevc_codec_hevc">HEVC 10-bit (H.265)</string>
+    <string name="video_hevc_codec_h264">H.264 (tương thích cao)</string>
+    <string name="video_hevc_bitrate">Bitrate xuất: %1$d Mbps</string>
+    <string name="video_hevc_keep_audio">Giữ nguyên âm thanh gốc</string>
+    <string name="cd_video_preview">Khung hình video xem trước</string>
+    <string name="cd_video_frame_thumb">Ảnh khung hình trích xuất</string>
+
+    <!-- Processing -->
+    <string name="processing_title">Đang xử lý…</string>
+    <string name="processing_eta">Thời gian còn lại: ~ %1$s</string>
+    <string name="processing_eta_done">Hoàn tất!</string>
+    <string name="processing_step_sharpen">Đang làm nét ảnh</string>
+    <string name="processing_step_denoise">Khử nhiễu &amp; tăng chi tiết</string>
+    <string name="processing_step_hdr">Đang xử lý HDR</string>
+    <string name="processing_step_finalize">Đang hoàn thiện…</string>
+    <string name="processing_metric_ram">RAM</string>
+    <string name="processing_metric_temp">Nhiệt độ</string>
+    <string name="processing_metric_gpu">GPU</string>
+    <string name="processing_cancel_cta">Hủy tác vụ</string>
+    <string name="processing_cancel_title">Hủy tác vụ đang chạy?</string>
+    <string name="processing_cancel_msg">Tiến trình hiện tại sẽ dừng lại và quay về Studio.</string>
+    <string name="processing_error_title">Xử lý bị gián đoạn</string>
+    <string name="processing_done_title">Đã hoàn thành!</string>
+    <string name="processing_done_cta">Quay lại Studio</string>
+    <string name="processing_keep_waiting">Tiếp tục</string>
+
+    <!-- Models (Screen 5) -->
+    <string name="models_screen_title">Cài đặt</string>
+    <string name="models_card_title">Quản lý mô hình AI</string>
+    <string name="models_storage_format">Dung lượng: %1$s / %2$s</string>
+    <string name="models_row_download">Tải và nhập mô hình</string>
+    <string name="models_row_replace">Thay thế file thành phần</string>
+    <string name="models_row_delete">Xóa mô hình</string>
+    <string name="models_row_clear_cache">Xóa GPU Cache</string>
+    <string name="models_app_info_header">Thông tin ứng dụng</string>
+    <string name="models_version_format">Phiên bản: %1$s</string>
+    <string name="models_author_format">Tác giả: %1$s</string>
+    <string name="models_delete_confirm_title">Xóa tất cả mô hình?</string>
+    <string name="models_delete_confirm_msg">Tất cả gói mô hình AI đã lưu cục bộ sẽ được xóa khỏi ứng dụng.</string>
+    <string name="models_cache_confirm_title">Xóa GPU Cache?</string>
+    <string name="models_cache_confirm_msg">Bộ nhớ đệm OpenCL/Vulkan shader sẽ được tạo lại ở lần xử lý tiếp theo.</string>
+    <string name="models_deleted_msg">Đã xóa mô hình mô phỏng (0.0 GB / 6.0 GB)</string>
+    <string name="models_cache_cleared_msg">Đã xóa GPU Cache thành công</string>
+    <string name="models_general_entry">Cài đặt chung</string>
+    <string name="models_general_subtitle">Giao diện, ngôn ngữ, hiệu năng</string>
+    <string name="models_pack_sheet_title">Quản lý gói mô hình AI</string>
+    <string name="models_pack_sheet_note">Nhập file .mnn / .mtok / .onnx / .param / .bin hoặc .zip qua SAF. Đã xác minh SHA-256 cục bộ.</string>
+    <string name="models_pack_installed">Sẵn sàng</string>
+    <string name="models_pack_incomplete">Thiếu file</string>
+    <string name="models_pack_not_installed">Chưa nhập</string>
+    <string name="models_pack_import_action">Nhập file</string>
+    <string name="models_pack_add_action">Thêm</string>
+    <string name="models_pack_install_action">Nhập file</string>
+    <string name="models_pack_delete_title">Xóa gói mô hình?</string>
+    <string name="models_pack_delete_msg">Bạn chắc chắn muốn xóa “%1$s” (%2$s) khỏi máy?</string>
+    <string name="models_pack_deleted_msg">Đã xóa “%1$s”</string>
+    <string name="models_replace_msg">Chọn file .mnn / .onnx / .param mới để thay thế stage thành phần.</string>
+    <string name="models_replace_real_msg">Chọn gói mô hình bên dưới để nhập hoặc thay thế file (.mnn, .mtok, .onnx, .param, .bin, .zip):</string>
+    <string name="models_import_success_msg">Đã nhập %1$d file (%2$s) · SHA-256: %3$s…</string>
+    <string name="models_import_error_msg">Không thể nhập mô hình: %1$s</string>
+    <string name="models_deleted_real_msg">Đã xóa toàn bộ mô hình (giải phóng %1$s)</string>
+    <string name="models_cache_cleared_real_msg">Đã xóa GPU Cache (giải phóng %1$s)</string>
+    <string name="models_guide_title">Đề xuất cho Studio Ảnh</string>
+    <string name="models_guide_body">Người mới nên bắt đầu với Real-ESRGAN (nhẹ, đa năng cho phong cảnh &amp; anime). Thêm CodeFormer nếu hay phục hồi chân dung. DreamShaper SD 1.5 chỉ cần cho chế độ Tái tạo chi tiết.</string>
+    <string name="models_guide_badge">Đề xuất</string>
+    <string name="models_guide_files_prefix">File cần: %1$s</string>
+    <string name="models_open_source_action">Nguồn tải</string>
+    <string name="models_open_source_error">Không mở được liên kết nguồn tải</string>
+    <string name="models_usecase_core_sr">Đa năng, nhẹ (~50 MB): ảnh đời thường, phong cảnh, anime</string>
+    <string name="models_usecase_face_codeformer">Chân dung &amp; ảnh cũ (~250 MB): phục hồi mặt mờ, giữ nét gốc</string>
+    <string name="models_usecase_pro_upscale">Nâng cao (~80 MB): sắc nét chi tiết mịn, kiến trúc, texture</string>
+    <string name="models_usecase_dreamshaper_sd15">Tùy chọn nặng (~1.8 GB): chỉ dùng khi chọn Tái tạo chi tiết</string>
+    <string name="models_usecase_video_rife">Dành cho Studio Video (~20 MB): nội suy 30fps → 60fps</string>
+    <string name="models_note_manual_import">Nhấn “Tải về” để tải trực tiếp từ Hugging Face trong app, hoặc “Nhập file” nếu bạn đã có sẵn file trên máy.</string>
+    <string name="models_download_action">Tải về</string>
+    <string name="models_download_redownload_action">Tải lại</string>
+    <string name="models_download_resolving">Đang lấy danh sách tệp từ Hugging Face…</string>
+    <string name="models_download_progress_fmt">Tệp %1$d/%2$d · %3$s (%4$s)</string>
+    <string name="models_download_success_msg">Đã tải xong %1$s (%2$d tệp · %3$s)</string>
+    <string name="models_download_error_msg">Tải thất bại: %1$s</string>
+
+    <!-- General Settings (Screen 6) -->
+    <string name="settings_title">Cài đặt</string>
+    <string name="settings_section_theme">Giao diện</string>
+    <string name="settings_theme_light">Sáng</string>
+    <string name="settings_theme_dark">Tối</string>
+    <string name="settings_theme_system">Hệ thống</string>
+    <string name="settings_section_language">Ngôn ngữ</string>
+    <string name="settings_lang_vi">Tiếng Việt</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_system">Hệ thống</string>
+    <string name="settings_section_performance">Hiệu năng</string>
+    <string name="settings_backend_gpu">Backend GPU</string>
+    <string name="settings_tile_size">Kích thước tile</string>
+    <string name="settings_show_telemetry">Hiển thị thông số hệ thống khi xử lý</string>
+    <string name="settings_reset_default">Khôi phục cài đặt mặc định</string>
+    <string name="settings_reset_confirm_title">Khôi phục cài đặt mặc định?</string>
+    <string name="settings_reset_confirm_msg">Giao diện, ngôn ngữ, Backend GPU và kích thước tile sẽ trở về giá trị ban đầu.</string>
+    <string name="settings_reset_done">Đã khôi phục cài đặt mặc định</string>
+    <string name="settings_backend_dialog_title">Chọn Backend GPU</string>
+    <string name="settings_tile_dialog_title">Chọn kích thước Tile</string>
+
+    <!-- About (Screen 7) -->
+    <string name="about_short_desc">Làm đẹp hình ảnh, nâng tầm video\nHoàn toàn offline, nhanh chóng, mạnh mẽ!</string>
+    <string name="about_author_label">Tác giả</string>
+    <string name="about_version_label">Phiên bản</string>
+    <string name="about_device_label">Thiết bị</string>
+    <string name="about_licenses">Giấy phép nguồn mở</string>
+    <string name="about_libraries">Thư viện sử dụng</string>
+    <string name="about_licenses_body">Nexo4K sử dụng các thư viện mã nguồn mở theo giấy phép Apache License 2.0 (AndroidX, Jetpack Compose, Material 3, Room, DataStore, Coil).</string>
+    <string name="about_libraries_body">• Jetpack Compose &amp; Material 3\n• Navigation Compose 2.8.9\n• AndroidX Room 2.7.0\n• DataStore Preferences 1.1.7\n• Coil Compose 2.7.0\n• Kotlin Coroutines 1.10.2\n• Fonts: Plus Jakarta Sans, Dancing Script</string>
+
+    <!-- Native C++ Photo Studio -->
+    <string name="native_stage_decoding">Đang giải mã &amp; đọc EXIF…</string>
+    <string name="native_stage_prepare">Chuẩn bị bộ đệm Linear RGB (C++)</string>
+    <string name="native_stage_denoise">Khử nhiễu Bilateral (C++)</string>
+    <string name="native_stage_upscale">Phóng lớn Catmull-Rom (C++)</string>
+    <string name="native_stage_hdr">HDR ACES · Clarity · Bloom · Deband</string>
+    <string name="native_stage_cas">Làm nét thích ứng AMD CAS (C++)</string>
+    <string name="native_stage_chunk_progress">Khối %1$d / %2$d</string>
+    <string name="native_stage_hdr_pass">Bước HDR %1$d / %2$d</string>
+    <string name="native_stage_saving">Đang lưu ảnh kết quả…</string>
+    <string name="native_stage_error">Lỗi xử lý ảnh trong engine C++</string>
+    <string name="photo_exporting_msg">Đang xuất ảnh vào Thư viện (Pictures/Nexo4K)…</string>
+    <string name="photo_exported_msg">Đã lưu ảnh vào Pictures/Nexo4K</string>
+    <string name="photo_export_error_msg">Không thể lưu ảnh: %1$s</string>
+    <string name="photo_result_ready">Đã có ảnh xử lý C++</string>
+    <string name="photo_share_chooser_title">Chia sẻ ảnh từ Nexo4K</string>
+    <string name="photo_share_error_msg">Không thể chia sẻ ảnh: %1$s</string>
+    <string name="photo_compare_zoom_hint">Chụm 2 ngón để phóng to (1×–4×), chạm đúp đặt lại, kéo thanh trượt để so sánh</string>
+    <string name="photo_export_dims_format">Kích thước: %1$d×%2$d → %3$d×%4$d px</string>
+    <string name="photo_export_heif_webp_note">Lưu ý: Android Bitmap.compress chưa hỗ trợ ghi HEIF trực tiếp nên tệp sẽ được xuất ở định dạng WebP hiện đại (.webp).</string>
+    <string name="photo_missing_sd15_notice">Chế độ Tái tạo chi tiết đề xuất gói DreamShaper SD 1.5 (~1.8 GB). Hiện đang chạy C++20 cục bộ.</string>
+    <string name="photo_missing_codeformer_notice">Ảnh chân dung đề xuất gói CodeFormer + YuNet (~250 MB). Hiện đang chạy Bilateral &amp; C++20 HDR/CAS.</string>
+    <string name="photo_missing_model_short_note">Chưa có gói trọng số phù hợp. Nhấn “Mô hình” để xem gói đề xuất &amp; nguồn tải.</string>
+    <string name="photo_recommend_core_sr">Gợi ý cho chế độ này: Real-ESRGAN (~50 MB) · Nguồn: GitHub chính thức.</string>
+    <string name="photo_recommend_face">Gợi ý cho chân dung: CodeFormer + YuNet (~250 MB) · Hiện dùng C++20 Bilateral.</string>
+    <string name="photo_recommend_recreate">Gợi ý cho Tái tạo: DreamShaper SD 1.5 (~1.8 GB) · Tùy chọn nặng.</string>
+    <string name="photo_open_models_action">Mô hình</string>
+
+    <!-- Native C++ Video Studio -->
+    <string name="cd_video_share">Chia sẻ video</string>
+    <string name="video_pick_cta">Chọn video từ máy</string>
+    <string name="video_importing_label">Đang nhập video…</string>
+    <string name="video_pick_required_msg">Vui lòng chọn video trước khi tiếp tục.</string>
+    <string name="video_import_error_msg">Không thể nhập video: %1$s</string>
+    <string name="video_row_export">Tùy chọn xuất video</string>
+    <string name="video_export_resolution">Độ phân giải xuất</string>
+    <string name="video_export_codec_label">Chuẩn nén video</string>
+    <string name="video_res_original">Gốc</string>
+    <string name="video_hevc_unsupported_note">Thiết bị này không có bộ mã hóa HEVC (H.265). Ứng dụng sẽ tự động xuất bằng H.264 để đảm bảo tương thích.</string>
+    <string name="video_hevc_10bit_note">Thiết bị hỗ trợ H.265 Main10. Hiện đường ống C++20 xuất chuẩn H.265/HEVC 8-bit ổn định trên mọi bộ mã hóa.</string>
+    <string name="video_hevc_8bit_note">Thiết bị hỗ trợ H.265/HEVC 8-bit (không có Main10 10-bit).</string>
+    <string name="video_no_audio_track_note">Video gốc không có rãnh âm thanh.</string>
+    <string name="video_meta_audio_yes">Có âm thanh</string>
+    <string name="video_meta_audio_no">Không tiếng</string>
+    <string name="video_result_ready_badge">Đã xử lý C++</string>
+    <string name="video_rife_fallback_note">Chưa có gói RIFE (~20 MB) — hiện dùng nội suy chuyển động C++20 8×8 cục bộ.</string>
+    <string name="video_exporting_msg">Đang lưu video vào Thư viện (Movies/Nexo4K)…</string>
+    <string name="video_exported_msg">Đã lưu video vào Movies/Nexo4K</string>
+    <string name="video_export_error_msg">Không thể lưu video: %1$s</string>
+    <string name="video_share_chooser_title">Chia sẻ video từ Nexo4K</string>
+    <string name="video_share_error_msg">Không thể chia sẻ video: %1$s</string>
+    <string name="video_extract_error_msg">Không thể trích khung hình: %1$s</string>
+    <string name="video_stage_prepare">Chuẩn bị video &amp; bộ mã hóa</string>
+    <string name="video_stage_enhance">Nâng nét, Deband &amp; HDR (C++)</string>
+    <string name="video_stage_interpolate">Nội suy chuyển động 8×8 (C++)</string>
+    <string name="video_stage_encode">Đóng gói MediaCodec &amp; âm thanh</string>
+    <string name="video_stage_reading_meta">Đang đọc thông số video…</string>
+    <string name="video_stage_frame_progress">Khung %1$d / %2$d · %3$s</string>
+    <string name="video_stage_muxing">Đang ghép âm thanh gốc (%1$s)…</string>
+    <string name="video_stage_error">Lỗi xử lý video trong engine C++</string>
+    <string name="video_error_no_source">Chưa có tệp video nguồn để xử lý.</string>
+    <string name="video_error_invalid_meta">Không đọc được thông số tệp video.</string>
+    <string name="video_error_no_encoder">Không tìm thấy bộ mã hóa H.265/H.264 phù hợp trên thiết bị.</string>
+
+    <!-- Snapdragon 778G (SM7325) Hardware Optimization -->
+    <string name="settings_soc_badge_sm7325">Hồ sơ SM7325 · Adreno 642L · Kryo 670</string>
+    <string name="settings_soc_workers_max">%1$d nhân work-stealing (tối đa) · %2$d°C</string>
+    <string name="settings_soc_details_fmt">SIMD: %1$s\nĐiều phối CPU: %2$s\nMã hóa video ưu tiên: %3$s</string>
+    <string name="settings_snap778g_apply_cta">Áp dụng tối đa hiệu năng (Vulkan · %1$dpx)</string>
+    <string name="settings_snap778g_active">Đang chạy tối đa hiệu năng</string>
+    <string name="settings_snap778g_applied_msg">Đã bật tối đa hiệu năng Snapdragon 778G (NCNN + Vulkan &amp; full nhân work-stealing)</string>
+</resources>

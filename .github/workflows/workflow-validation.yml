@@ -1,0 +1,88 @@
+name: "Workflow & Version Validation"
+
+on:
+  pull_request:
+    paths:
+      - ".github/**"
+      - "scripts/ci/**"
+      - "version.json"
+      - "version.schema.json"
+      - "build.gradle.kts"
+      - "app/build.gradle.kts"
+  push:
+    branches:
+      - "main"
+      - "develop"
+      - "beta"
+    paths:
+      - ".github/**"
+      - "scripts/ci/**"
+      - "version.json"
+      - "version.schema.json"
+      - "build.gradle.kts"
+      - "app/build.gradle.kts"
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Optional Git ref to compare workflows against for breaking changes"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: "Validate version.json, workflows & governance tests"
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK, Python, and Gradle
+        uses: ./.github/actions/android-setup
+        with:
+          install-android-sdk: "false"
+
+      - name: Validate workflow syntax, jobs, permissions, secrets & SHA pinning
+        shell: bash
+        env:
+          INPUT_BASE: ${{ inputs.base_ref }}
+          PR_BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          BASE_ARG=()
+          if [ -n "$INPUT_BASE" ]; then
+            BASE_ARG=(--base "$INPUT_BASE")
+          elif [ -n "$PR_BASE" ]; then
+            git fetch --no-tags origin "$PR_BASE":"refs/remotes/origin/$PR_BASE" || true
+            BASE_ARG=(--base "origin/$PR_BASE")
+          fi
+          python3 scripts/ci/workflow_lifecycle.py validate "${BASE_ARG[@]}"
+
+      - name: Run versioning & workflow lifecycle automated tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/test_system.py
+
+      - name: Validate app version.json against Git history & tags (Gradle)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew :validateAppVersion -PverifyGitVersionHistory=true --no-daemon
+
+      - name: Write validation provenance
+        if: always()
+        uses: ./.github/actions/write-provenance
+        with:
+          channel: "stable"
+          workflow-file: ".github/workflows/workflow-validation.yml"
+          job-result: ${{ job.status }}

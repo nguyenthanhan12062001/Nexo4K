@@ -1,0 +1,177 @@
+package com.nexo.ai4k.core.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.nexo.ai4k.core.model.AppSettings
+import com.nexo.ai4k.core.model.GpuBackend
+import com.nexo.ai4k.core.model.LanguageMode
+import com.nexo.ai4k.core.model.ModelPack
+import com.nexo.ai4k.core.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.nexoDataStore by preferencesDataStore(name = "nexo4k_prefs")
+
+class SettingsDataStore(
+    private val context: Context,
+) {
+    private object Keys {
+        val HAS_SEEN_WELCOME = booleanPreferencesKey("has_seen_welcome")
+        val PROJECTS_SEEDED = booleanPreferencesKey("projects_seeded")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val LANGUAGE_MODE = stringPreferencesKey("language_mode")
+        val GPU_BACKEND = stringPreferencesKey("gpu_backend")
+        val TILE_SIZE = intPreferencesKey("tile_size")
+        val SHOW_TELEMETRY = booleanPreferencesKey("show_telemetry")
+    }
+
+    val settingsFlow: Flow<AppSettings> = context.nexoDataStore.data.map { prefs ->
+        AppSettings(
+            hasSeenWelcome = prefs[Keys.HAS_SEEN_WELCOME] ?: false,
+            themeMode = prefs[Keys.THEME_MODE]?.let {
+                runCatching { ThemeMode.valueOf(it) }.getOrNull()
+            } ?: ThemeMode.DARK,
+            languageMode = prefs[Keys.LANGUAGE_MODE]?.let {
+                runCatching { LanguageMode.valueOf(it) }.getOrNull()
+            } ?: LanguageMode.VIETNAMESE,
+            gpuBackend = prefs[Keys.GPU_BACKEND]?.let {
+                runCatching { GpuBackend.valueOf(it) }.getOrNull()
+            } ?: GpuBackend.MNN_OPENCL,
+            tileSize = prefs[Keys.TILE_SIZE] ?: 512,
+            showTelemetry = prefs[Keys.SHOW_TELEMETRY] ?: true,
+        )
+    }
+
+    suspend fun isProjectsSeeded(): Boolean =
+        context.nexoDataStore.data.first()[Keys.PROJECTS_SEEDED] ?: false
+
+    suspend fun markProjectsSeeded() {
+        context.nexoDataStore.edit { it[Keys.PROJECTS_SEEDED] = true }
+    }
+
+    suspend fun setWelcomeSeen() {
+        context.nexoDataStore.edit { it[Keys.HAS_SEEN_WELCOME] = true }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.nexoDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setLanguageMode(mode: LanguageMode) {
+        LocaleHelper.saveLanguageTag(context, mode.tag)
+        context.nexoDataStore.edit { it[Keys.LANGUAGE_MODE] = mode.name }
+    }
+
+    suspend fun setGpuBackend(backend: GpuBackend) {
+        context.nexoDataStore.edit { it[Keys.GPU_BACKEND] = backend.name }
+    }
+
+    suspend fun setTileSize(size: Int) {
+        context.nexoDataStore.edit { it[Keys.TILE_SIZE] = size }
+    }
+
+    suspend fun setShowTelemetry(show: Boolean) {
+        context.nexoDataStore.edit { it[Keys.SHOW_TELEMETRY] = show }
+    }
+
+    suspend fun restoreDefaults() {
+        LocaleHelper.saveLanguageTag(context, LanguageMode.VIETNAMESE.tag)
+        context.nexoDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = ThemeMode.DARK.name
+            prefs[Keys.LANGUAGE_MODE] = LanguageMode.VIETNAMESE.name
+            prefs[Keys.GPU_BACKEND] = GpuBackend.MNN_OPENCL.name
+            prefs[Keys.TILE_SIZE] = 512
+            prefs[Keys.SHOW_TELEMETRY] = true
+        }
+    }
+
+    companion object {
+        const val TOTAL_MODEL_QUOTA_GB = 6.0f
+
+        fun defaultCatalog(): List<ModelPack> = listOf(
+            ModelPack(
+                id = "core_sr",
+                name = "Real-ESRGAN & Real-CUGAN",
+                sizeGb = 0.04f,
+                backendTag = "MNN / NCNN",
+                isInstalled = false,
+                isRecommendedForPhoto = true,
+                requiredFilesHint = "realesrgan-x4plus.{param,bin}",
+                sourceUrl = "https://huggingface.co/edgetools/realesrgan",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "realesrgan-x4plus.param",
+                        downloadUrl = "https://huggingface.co/edgetools/realesrgan/resolve/main/realesrgan-x4plus.param",
+                    ),
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "realesrgan-x4plus.bin",
+                        downloadUrl = "https://huggingface.co/edgetools/realesrgan/resolve/main/realesrgan-x4plus.bin",
+                    ),
+                ),
+            ),
+            ModelPack(
+                id = "face_codeformer",
+                name = "CodeFormer + YuNet",
+                sizeGb = 0.36f,
+                backendTag = "ONNX / FP16",
+                isInstalled = false,
+                isRecommendedForPhoto = true,
+                requiredFilesHint = "codeformer.onnx + face_detection_yunet_2023mar.onnx",
+                sourceUrl = "https://github.com/sczhou/CodeFormer",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "codeformer.onnx",
+                        downloadUrl = "https://huggingface.co/facefusion/models-3.0.0/resolve/main/codeformer.onnx",
+                    ),
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "face_detection_yunet_2023mar.onnx",
+                        downloadUrl = "https://huggingface.co/opencv/face_detection_yunet/resolve/main/face_detection_yunet_2023mar.onnx",
+                    ),
+                ),
+            ),
+            ModelPack(
+                id = "pro_upscale",
+                name = "4x-UltraSharp (FP16)",
+                sizeGb = 0.04f,
+                backendTag = "ONNX / MNN",
+                isInstalled = false,
+                isRecommendedForPhoto = false,
+                requiredFilesHint = "4x-UltraSharp-fp16-opset17.onnx",
+                sourceUrl = "https://huggingface.co/Kim2091/UltraSharp",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "4x-UltraSharp-fp16-opset17.onnx",
+                        downloadUrl = "https://huggingface.co/Kim2091/UltraSharp/resolve/main/ONNX/4x-UltraSharp-fp16-opset17.onnx",
+                    ),
+                ),
+            ),
+            ModelPack(
+                id = "dreamshaper_sd15",
+                name = "Stable Diffusion 1.5 (MNN OpenCL)",
+                sizeGb = 1.80f,
+                backendTag = "MNN OpenCL",
+                isInstalled = false,
+                isRecommendedForPhoto = false,
+                requiredFilesHint = "text_encoder.mnn, unet.mnn, vae_decoder.mnn, *.weight",
+                sourceUrl = "https://huggingface.co/taobao-mnn/stable-diffusion-v1-5-mnn-opencl",
+                huggingFaceRepoId = "taobao-mnn/stable-diffusion-v1-5-mnn-opencl",
+            ),
+            ModelPack(
+                id = "video_rife",
+                name = "RIFE v4.6 (30→60fps)",
+                sizeGb = 0.02f,
+                backendTag = "NCNN / Vulkan",
+                isInstalled = false,
+                isRecommendedForPhoto = false,
+                requiredFilesHint = "flownet.param, flownet.bin",
+                sourceUrl = "https://huggingface.co/TalasCloud/RIFE-v4.6-ncnn-Vulkan",
+                huggingFaceRepoId = "TalasCloud/RIFE-v4.6-ncnn-Vulkan",
+            ),
+        )
+    }
+}

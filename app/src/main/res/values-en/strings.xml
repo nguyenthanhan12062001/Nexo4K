@@ -1,0 +1,304 @@
+<resources>
+    <string name="app_name">Nexo4K</string>
+    <string name="app_subtitle">AI Photo &amp; Video Enhancer (Offline)</string>
+    <string name="app_author">Nguyen Thanh An</string>
+    <string name="app_version_value">1.0.0</string>
+    <string name="app_slogan">With Nexo4K, keep your finest moments forever!</string>
+    <string name="app_android_req">Android 13+</string>
+
+    <!-- Common -->
+    <string name="cd_back">Back</string>
+    <string name="cd_logo">Nexo4K Logo</string>
+    <string name="cd_search">Search projects</string>
+    <string name="cd_notifications">Notifications</string>
+    <string name="cd_more_options">More options</string>
+    <string name="cd_save">Save</string>
+    <string name="cd_share">Share photo</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_fullscreen">Fullscreen</string>
+    <string name="cd_play_pause">Play or pause</string>
+    <string name="cd_close">Close</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_ok">Close</string>
+    <string name="action_todo_notice">This feature will be integrated in the next phase</string>
+
+    <!-- Bottom Nav -->
+    <string name="nav_projects">Projects</string>
+    <string name="nav_photo">Photo Studio</string>
+    <string name="nav_video">Video Studio</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Welcome -->
+    <string name="welcome_description">Enhance photos, elevate videos.\nFully offline, fast, and powerful!</string>
+    <string name="welcome_cta">Get started</string>
+    <string name="cd_welcome_bg">Purple twilight landscape with sakura blossoms and pagoda</string>
+
+    <!-- Projects -->
+    <string name="projects_subtitle">My Projects</string>
+    <string name="projects_create_button">+ New project</string>
+    <string name="projects_search_hint">Search by project name…</string>
+    <string name="projects_filter_all">All (%1$d)</string>
+    <string name="projects_filter_photo">Photos (%1$d)</string>
+    <string name="projects_filter_video">Videos (%1$d)</string>
+    <string name="projects_type_photo">Photo</string>
+    <string name="projects_type_video">Video</string>
+    <string name="projects_file_count_photo">%1$d photos</string>
+    <string name="projects_file_count_video">%1$d videos</string>
+    <string name="projects_empty_title">No projects yet</string>
+    <string name="projects_empty_desc">Tap “+ New project” to start enhancing photos or videos offline.</string>
+    <string name="projects_loading">Loading projects…</string>
+    <string name="projects_error">Could not load projects.</string>
+    <string name="projects_create_dialog_title">Create new project</string>
+    <string name="projects_create_photo">Pick photo (Photo Studio)</string>
+    <string name="projects_create_video">Pick video (Video Studio)</string>
+    <string name="projects_rename_dialog_title">Rename project</string>
+    <string name="projects_rename_hint">Project name</string>
+    <string name="projects_delete_dialog_title">Delete project?</string>
+    <string name="projects_delete_dialog_msg">Are you sure you want to delete “%1$s”? This cannot be undone.</string>
+    <string name="projects_notifications_title">Notifications</string>
+    <string name="projects_notifications_body">Nexo4K is running in offline UI prototype mode. The C++/MNN inference engine will be connected in the next phase.</string>
+
+    <!-- Time Helpers -->
+    <string name="time_today">Today, %1$s</string>
+    <string name="time_yesterday">Yesterday, %1$s</string>
+
+    <!-- Photo Studio -->
+    <string name="photo_title">Photo Studio</string>
+    <string name="photo_before">Before</string>
+    <string name="photo_after">After</string>
+    <string name="photo_content_type">Content type</string>
+    <string name="photo_content_auto">Auto</string>
+    <string name="photo_content_landscape">Daily &amp;\nLandscape</string>
+    <string name="photo_content_portrait">Portrait &amp;\nOld Photo</string>
+    <string name="photo_content_anime">Anime &amp;\nGame</string>
+    <string name="photo_level_title">Enhancement level</string>
+    <string name="photo_level_natural">Natural</string>
+    <string name="photo_level_better">Enhanced</string>
+    <string name="photo_level_recreate">Recreate detail</string>
+    <string name="photo_row_ai">AI settings</string>
+    <string name="photo_row_hdr">HDR &amp; Color</string>
+    <string name="photo_row_compare">Compare photo</string>
+    <string name="photo_row_export">Export photo</string>
+    <string name="photo_process_cta">Enhance photo now</string>
+    <string name="photo_saved_msg">Photo project settings saved</string>
+    <string name="photo_pick_media">Change photo</string>
+    <string name="photo_sheet_sharpness">Sharpness</string>
+    <string name="photo_sheet_denoise">Denoise</string>
+    <string name="photo_sheet_denoising_strength">Recreation strength</string>
+    <string name="photo_sheet_codeformer">Face fidelity (CodeFormer w)</string>
+    <string name="photo_sheet_controlnet">Preserve layout (ControlNet)</string>
+    <string name="photo_sheet_hdr">HDR / Contrast</string>
+    <string name="photo_sheet_clarity">Clarity</string>
+    <string name="photo_sheet_bloom">Bloom / Glow</string>
+    <string name="photo_sheet_deband">Deband</string>
+    <string name="photo_sheet_vibrance">Vibrance</string>
+    <string name="photo_sheet_reset">Reset defaults</string>
+    <string name="photo_export_resolution">Resolution</string>
+    <string name="photo_export_format">Format</string>
+    <string name="photo_export_quality">Quality (%1$d%%)</string>
+    <string name="photo_compare_hint">Drag the slider horizontally to compare Before and After</string>
+    <string name="cd_photo_preview">Photo studio preview</string>
+    <string name="cd_photo_result">Enhanced preview result</string>
+
+    <!-- Video Studio -->
+    <string name="video_title">Video Studio</string>
+    <string name="video_features_title">Enhancement features</string>
+    <string name="video_feat_sharpen">Sharpen &amp; deband</string>
+    <string name="video_feat_hdr">HDR boost</string>
+    <string name="video_feat_interpolate">Interpolate 30fps → 60fps</string>
+    <string name="video_row_hevc">Export HEVC 10-bit\n(keep original audio)</string>
+    <string name="video_process_cta">Start processing</string>
+    <string name="video_extract_title">Extract frame</string>
+    <string name="video_extract_cta">Grab photo from video</string>
+    <string name="video_extract_done">Frame extracted and opened in Photo Studio</string>
+    <string name="video_pick_media">Change video</string>
+    <string name="video_fullscreen_msg">Fullscreen preview mode (simulated)</string>
+    <string name="video_hevc_sheet_title">Video export options</string>
+    <string name="video_hevc_codec_hevc">HEVC 10-bit (H.265)</string>
+    <string name="video_hevc_codec_h264">H.264 (broad compatibility)</string>
+    <string name="video_hevc_bitrate">Export bitrate: %1$d Mbps</string>
+    <string name="video_hevc_keep_audio">Keep original audio</string>
+    <string name="cd_video_preview">Video preview frame</string>
+    <string name="cd_video_frame_thumb">Extracted frame thumbnail</string>
+
+    <!-- Processing -->
+    <string name="processing_title">Processing…</string>
+    <string name="processing_eta">Time remaining: ~ %1$s</string>
+    <string name="processing_eta_done">Completed!</string>
+    <string name="processing_step_sharpen">Sharpening image</string>
+    <string name="processing_step_denoise">Denoising &amp; boosting detail</string>
+    <string name="processing_step_hdr">Applying HDR</string>
+    <string name="processing_step_finalize">Finalizing…</string>
+    <string name="processing_metric_ram">RAM</string>
+    <string name="processing_metric_temp">Temp</string>
+    <string name="processing_metric_gpu">GPU</string>
+    <string name="processing_cancel_cta">Cancel task</string>
+    <string name="processing_cancel_title">Cancel running task?</string>
+    <string name="processing_cancel_msg">Current progress will stop and return to the Studio.</string>
+    <string name="processing_error_title">Processing interrupted</string>
+    <string name="processing_done_title">Completed!</string>
+    <string name="processing_done_cta">Back to Studio</string>
+    <string name="processing_keep_waiting">Keep going</string>
+
+    <!-- Models (Screen 5) -->
+    <string name="models_screen_title">Settings</string>
+    <string name="models_card_title">AI Model Manager</string>
+    <string name="models_storage_format">Storage: %1$s / %2$s</string>
+    <string name="models_row_download">Download &amp; import models</string>
+    <string name="models_row_replace">Replace component file</string>
+    <string name="models_row_delete">Delete models</string>
+    <string name="models_row_clear_cache">Clear GPU Cache</string>
+    <string name="models_app_info_header">App information</string>
+    <string name="models_version_format">Version: %1$s</string>
+    <string name="models_author_format">Author: %1$s</string>
+    <string name="models_delete_confirm_title">Delete all models?</string>
+    <string name="models_delete_confirm_msg">All locally stored AI model packs will be removed from the app.</string>
+    <string name="models_cache_confirm_title">Clear GPU Cache?</string>
+    <string name="models_cache_confirm_msg">OpenCL/Vulkan shader cache will be rebuilt on the next run.</string>
+    <string name="models_deleted_msg">Simulated models removed (0.0 GB / 6.0 GB)</string>
+    <string name="models_cache_cleared_msg">GPU Cache cleared</string>
+    <string name="models_general_entry">General settings</string>
+    <string name="models_general_subtitle">Theme, language, performance</string>
+    <string name="models_pack_sheet_title">Manage AI model packs</string>
+    <string name="models_pack_sheet_note">Import .mnn / .mtok / .onnx / .param / .bin or .zip via SAF. Verified locally with SHA-256.</string>
+    <string name="models_pack_installed">Ready</string>
+    <string name="models_pack_incomplete">Incomplete</string>
+    <string name="models_pack_not_installed">Not imported</string>
+    <string name="models_pack_import_action">Import</string>
+    <string name="models_pack_add_action">Add</string>
+    <string name="models_pack_install_action">Import</string>
+    <string name="models_pack_delete_title">Delete model pack?</string>
+    <string name="models_pack_delete_msg">Are you sure you want to delete “%1$s” (%2$s) from this device?</string>
+    <string name="models_pack_deleted_msg">Removed “%1$s”</string>
+    <string name="models_replace_msg">Pick a new .mnn / .onnx / .param file to replace a stage component.</string>
+    <string name="models_replace_real_msg">Choose a model pack below to import or replace files (.mnn, .mtok, .onnx, .param, .bin, .zip):</string>
+    <string name="models_import_success_msg">Imported %1$d file(s) (%2$s) · SHA-256: %3$s…</string>
+    <string name="models_import_error_msg">Failed to import model: %1$s</string>
+    <string name="models_deleted_real_msg">Deleted all models (freed %1$s)</string>
+    <string name="models_cache_cleared_real_msg">GPU Cache cleared (freed %1$s)</string>
+    <string name="models_guide_title">Recommended for Photo Studio</string>
+    <string name="models_guide_body">Start with Real-ESRGAN (lightweight, best all-rounder for landscape &amp; anime). Add CodeFormer for portraits/old photos. DreamShaper SD 1.5 is only needed for Recreate detail mode.</string>
+    <string name="models_guide_badge">Recommended</string>
+    <string name="models_guide_files_prefix">Expected: %1$s</string>
+    <string name="models_open_source_action">Source</string>
+    <string name="models_open_source_error">Could not open source link</string>
+    <string name="models_usecase_core_sr">All-rounder (~50 MB): everyday photos, landscape, anime</string>
+    <string name="models_usecase_face_codeformer">Portraits &amp; old photos (~250 MB): restore blurry faces</string>
+    <string name="models_usecase_pro_upscale">Advanced (~80 MB): fine textures, architecture, crisp detail</string>
+    <string name="models_usecase_dreamshaper_sd15">Optional heavy pack (~1.8 GB): Recreate detail (Img2Img) only</string>
+    <string name="models_usecase_video_rife">Video Studio (~20 MB): 30fps → 60fps frame interpolation</string>
+    <string name="models_note_manual_import">Tap “Download” to fetch directly from Hugging Face in-app, or “Import” if you already have files locally.</string>
+    <string name="models_download_action">Download</string>
+    <string name="models_download_redownload_action">Re-download</string>
+    <string name="models_download_resolving">Resolving files from Hugging Face…</string>
+    <string name="models_download_progress_fmt">File %1$d/%2$d · %3$s (%4$s)</string>
+    <string name="models_download_success_msg">Downloaded %1$s (%2$d files · %3$s)</string>
+    <string name="models_download_error_msg">Download failed: %1$s</string>
+
+    <!-- General Settings (Screen 6) -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_theme">Appearance</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_section_language">Language</string>
+    <string name="settings_lang_vi">Tiếng Việt</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_lang_system">System</string>
+    <string name="settings_section_performance">Performance</string>
+    <string name="settings_backend_gpu">GPU Backend</string>
+    <string name="settings_tile_size">Tile size</string>
+    <string name="settings_show_telemetry">Show system metrics during processing</string>
+    <string name="settings_reset_default">Restore default settings</string>
+    <string name="settings_reset_confirm_title">Restore default settings?</string>
+    <string name="settings_reset_confirm_msg">Theme, language, GPU backend, and tile size will reset to defaults.</string>
+    <string name="settings_reset_done">Default settings restored</string>
+    <string name="settings_backend_dialog_title">Select GPU Backend</string>
+    <string name="settings_tile_dialog_title">Select Tile Size</string>
+
+    <!-- About (Screen 7) -->
+    <string name="about_short_desc">Enhance photos, elevate videos\nFully offline, fast, and powerful!</string>
+    <string name="about_author_label">Author</string>
+    <string name="about_version_label">Version</string>
+    <string name="about_device_label">Device</string>
+    <string name="about_licenses">Open source licenses</string>
+    <string name="about_libraries">Libraries used</string>
+    <string name="about_licenses_body">Nexo4K uses open source libraries licensed under Apache License 2.0 (AndroidX, Jetpack Compose, Material 3, Room, DataStore, Coil).</string>
+    <string name="about_libraries_body">• Jetpack Compose &amp; Material 3\n• Navigation Compose 2.8.9\n• AndroidX Room 2.7.0\n• DataStore Preferences 1.1.7\n• Coil Compose 2.7.0\n• Kotlin Coroutines 1.10.2\n• Fonts: Plus Jakarta Sans, Dancing Script</string>
+
+    <!-- Native C++ Photo Studio -->
+    <string name="native_stage_decoding">Decoding image &amp; EXIF…</string>
+    <string name="native_stage_prepare">Preparing Linear RGB buffer (C++)</string>
+    <string name="native_stage_denoise">Bilateral denoise (C++)</string>
+    <string name="native_stage_upscale">Catmull-Rom upscale (C++)</string>
+    <string name="native_stage_hdr">HDR ACES · Clarity · Bloom · Deband</string>
+    <string name="native_stage_cas">AMD CAS adaptive sharpen (C++)</string>
+    <string name="native_stage_chunk_progress">Block %1$d / %2$d</string>
+    <string name="native_stage_hdr_pass">HDR pass %1$d / %2$d</string>
+    <string name="native_stage_saving">Saving enhanced output…</string>
+    <string name="native_stage_error">Photo processing error in C++ engine</string>
+    <string name="photo_exporting_msg">Exporting photo to Gallery (Pictures/Nexo4K)…</string>
+    <string name="photo_exported_msg">Saved photo to Pictures/Nexo4K</string>
+    <string name="photo_export_error_msg">Failed to export photo: %1$s</string>
+    <string name="photo_result_ready">C++ output ready</string>
+    <string name="photo_share_chooser_title">Share photo from Nexo4K</string>
+    <string name="photo_share_error_msg">Failed to share photo: %1$s</string>
+    <string name="photo_compare_zoom_hint">Pinch to zoom (1×–4×), double-tap to reset, drag slider to compare</string>
+    <string name="photo_export_dims_format">Dimensions: %1$d×%2$d → %3$d×%4$d px</string>
+    <string name="photo_export_heif_webp_note">Note: Android Bitmap.compress lacks direct HEIF encoding, so files export as modern WebP (.webp).</string>
+    <string name="photo_missing_sd15_notice">Recreate detail recommends DreamShaper SD 1.5 (~1.8 GB). Currently running local C++20 filters.</string>
+    <string name="photo_missing_codeformer_notice">Portrait mode recommends CodeFormer + YuNet (~250 MB). Currently using C++20 Bilateral &amp; HDR/CAS.</string>
+    <string name="photo_missing_model_short_note">Optional pack missing. Tap “Models” to see recommended packs &amp; official sources.</string>
+    <string name="photo_recommend_core_sr">Recommended here: Real-ESRGAN (~50 MB) from official GitHub.</string>
+    <string name="photo_recommend_face">Recommended for portraits: CodeFormer + YuNet (~250 MB).</string>
+    <string name="photo_recommend_recreate">Recommended for Recreate: DreamShaper SD 1.5 (~1.8 GB, optional).</string>
+    <string name="photo_open_models_action">Models</string>
+
+    <!-- Native C++ Video Studio -->
+    <string name="cd_video_share">Share video</string>
+    <string name="video_pick_cta">Pick a video</string>
+    <string name="video_importing_label">Importing video…</string>
+    <string name="video_pick_required_msg">Please pick a video first.</string>
+    <string name="video_import_error_msg">Failed to import video: %1$s</string>
+    <string name="video_row_export">Video export options</string>
+    <string name="video_export_resolution">Output resolution</string>
+    <string name="video_export_codec_label">Video codec</string>
+    <string name="video_res_original">Original</string>
+    <string name="video_hevc_unsupported_note">This device has no HEVC (H.265) encoder. Exporting as H.264 for full compatibility.</string>
+    <string name="video_hevc_10bit_note">Device supports H.265 Main10. The C++20 pipeline currently exports stable 8-bit H.265/HEVC across encoders.</string>
+    <string name="video_hevc_8bit_note">Device supports 8-bit H.265/HEVC (no Main10 10-bit profile).</string>
+    <string name="video_no_audio_track_note">Source video has no audio track.</string>
+    <string name="video_meta_audio_yes">Audio</string>
+    <string name="video_meta_audio_no">Silent</string>
+    <string name="video_result_ready_badge">C++ Enhanced</string>
+    <string name="video_rife_fallback_note">RIFE pack (~20 MB) not downloaded — using local C++20 8×8 motion interpolation.</string>
+    <string name="video_exporting_msg">Saving video to Gallery (Movies/Nexo4K)…</string>
+    <string name="video_exported_msg">Saved video to Movies/Nexo4K</string>
+    <string name="video_export_error_msg">Failed to save video: %1$s</string>
+    <string name="video_share_chooser_title">Share video from Nexo4K</string>
+    <string name="video_share_error_msg">Failed to share video: %1$s</string>
+    <string name="video_extract_error_msg">Failed to extract frame: %1$s</string>
+    <string name="video_stage_prepare">Preparing video &amp; encoder</string>
+    <string name="video_stage_enhance">Sharpen, Deband &amp; HDR (C++)</string>
+    <string name="video_stage_interpolate">8×8 Motion interpolation (C++)</string>
+    <string name="video_stage_encode">Muxing MediaCodec &amp; audio</string>
+    <string name="video_stage_reading_meta">Reading video metadata…</string>
+    <string name="video_stage_frame_progress">Frame %1$d / %2$d · %3$s</string>
+    <string name="video_stage_muxing">Muxing original audio (%1$s)…</string>
+    <string name="video_stage_error">Video processing error in C++ engine</string>
+    <string name="video_error_no_source">No source video selected.</string>
+    <string name="video_error_invalid_meta">Could not read video metadata.</string>
+    <string name="video_error_no_encoder">No compatible H.265/H.264 encoder found on this device.</string>
+
+    <!-- Snapdragon 778G (SM7325) Hardware Optimization -->
+    <string name="settings_soc_badge_sm7325">SM7325 profile · Adreno 642L · Kryo 670</string>
+    <string name="settings_soc_workers_max">%1$d cores work-stealing (max) · %2$d°C</string>
+    <string name="settings_soc_details_fmt">SIMD: %1$s\nCPU scheduling: %2$s\nPreferred encoder: %3$s</string>
+    <string name="settings_snap778g_apply_cta">Apply max performance (Vulkan · %1$dpx)</string>
+    <string name="settings_snap778g_active">Max performance profile active</string>
+    <string name="settings_snap778g_applied_msg">Enabled max Snapdragon 778G performance (NCNN + Vulkan &amp; full-core work-stealing)</string>
+</resources>

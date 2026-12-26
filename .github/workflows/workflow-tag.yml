@@ -1,0 +1,88 @@
+name: "Tag Workflow Milestone"
+
+on:
+  workflow_dispatch:
+    inputs:
+      workflow_version:
+        description: "Workflow milestone SemVer without prefix (e.g. 1.0.0 -> tag wf-v1.0.0)"
+        required: true
+        type: string
+      change_type:
+        description: "Classification of workflow change"
+        required: true
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      summary:
+        description: "Short summary of workflow infrastructure changes"
+        required: true
+        type: string
+      compare_base:
+        description: "Optional prior wf-v* tag or commit to generate diff report"
+        required: false
+        default: ""
+      dry_run:
+        description: "Validate and inspect diff without pushing wf-v* tag"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workflow-tag
+  cancel-in-progress: false
+
+jobs:
+  tag-workflow:
+    name: "Validate & Tag Workflow Milestone (wf-v*)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
+        with:
+          python-version: "3.11"
+
+      - name: Validate workflows & wf-v* namespace isolation
+        shell: bash
+        env:
+          WF_VER: ${{ inputs.workflow_version }}
+          BASE_REF: ${{ inputs.compare_base }}
+        run: |
+          set -euo pipefail
+          python3 scripts/ci/workflow_lifecycle.py tag-check --version "$WF_VER"
+          if [ -n "$BASE_REF" ]; then
+            python3 scripts/ci/workflow_lifecycle.py validate --base "$BASE_REF"
+          else
+            python3 scripts/ci/workflow_lifecycle.py validate
+          fi
+
+      - name: Create annotated wf-v* tag
+        if: inputs.dry_run == false
+        shell: bash
+        env:
+          WF_VER: ${{ inputs.workflow_version }}
+          CHANGE_TYPE: ${{ inputs.change_type }}
+          SUMMARY: ${{ inputs.summary }}
+        run: |
+          set -euo pipefail
+          TAG="wf-v${WF_VER}"
+          if git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "ERROR: Workflow tag ${TAG} already exists remotely." >&2
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" HEAD -m "Workflow ${TAG} [${CHANGE_TYPE}]: ${SUMMARY}"
+          git push origin "refs/tags/${TAG}"

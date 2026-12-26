@@ -1,0 +1,17 @@
+# Changelog — Nexo4K (Stable)
+
+> Chỉ chứa các bản phát hành kênh **Stable**. Nguồn: `version.json` + Git tags.
+
+## 1.0.0 (code 1) — STABLE [draft]
+- **Ngày phát hành:** 2026-12-26 · **Tag:** `v1.0.0` · **Commit:** `untagged` · **Min supported code:** 1
+
+### Tiếng Việt
+- Khởi tạo Nexo4K với Photo Studio và Video Studio xử lý cục bộ bằng engine C++20.
+- Quản lý mô hình AI cục bộ qua SAF và tải HTTPS trực tiếp trong ứng dụng.
+- Tối ưu đa nhân work-stealing 8 nhân và ARM NEON SIMD cho Snapdragon 778G.
+
+### English
+- Initial Nexo4K release with offline C++20 Photo Studio and Video Studio engines.
+- Local AI model management via SAF and direct in-app HTTPS downloads.
+- Full 8-core work-stealing thread pool and ARM NEON SIMD tuned for Snapdragon 778G.
+

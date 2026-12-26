@@ -1,0 +1,6 @@
+{
+  "name": "Nexo4K",
+  "description": "Nâng cấp ảnh & video bằng AI chạy offline — giao diện 8 màn hình tối ưu theo mockup Nexo4K.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
