@@ -149,6 +149,7 @@ class ModelFileManager(
     }
 
     fun deletePack(packId: String): Result<Long> = runCatching {
+        NativePhotoBridge.releaseModelCache()
         val safePackId = packId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         val dir = File(modelsRootDir, safePackId)
         if (!dir.exists()) return@runCatching 0L
@@ -158,6 +159,7 @@ class ModelFileManager(
     }
 
     fun deleteAllModels(): Result<Long> = runCatching {
+        NativePhotoBridge.releaseModelCache()
         val dir = modelsRootDir
         if (!dir.exists()) return@runCatching 0L
         val freed = dirSizeBytes(dir)
@@ -166,6 +168,7 @@ class ModelFileManager(
     }
 
     fun clearGpuCache(): Result<Long> = runCatching {
+        NativePhotoBridge.releaseModelCache()
         val dir = gpuCacheDir
         if (!dir.exists()) return@runCatching 0L
         val freed = dirSizeBytes(dir)

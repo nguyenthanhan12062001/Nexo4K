@@ -10,8 +10,8 @@ import com.nexo.ai4k.core.model.PhotoConfig
 
 /**
  * Thin JNI gateway to libnexo4k_native.so (C++20).
- * Pixel math, HDR/ACES, Deband, Clarity, Bloom, Vibrance, bilateral denoise,
- * Catmull-Rom upscale, and AMD FidelityFX CAS all execute natively in C++.
+ * Supports per-request cancellation handles, stat()-keyed native model cache,
+ * runtime Vulkan loader probing, and C++20 photo processing pipelines.
  */
 object NativePhotoBridge {
 
@@ -25,11 +25,24 @@ object NativePhotoBridge {
         val hasRequiredFiles: Boolean,
     )
 
+    private external fun nativeCreateRequest(): Long
+    private external fun nativeCancelRequest(handle: Long)
+    private external fun nativeIsRequestCancelled(handle: Long): Boolean
+    private external fun nativeDestroyRequest(handle: Long)
     private external fun nativeCancel()
 
     private external fun nativeSetWorkerLimit(maxWorkers: Int)
-
     private external fun nativeHasNeon(): Boolean
+    private external fun nativeHasVulkanLoader(): Boolean
+
+    private external fun nativePrepareModelCache(
+        modelsRootDir: String,
+        packId: String,
+        useGpu: Boolean,
+    ): Boolean
+
+    private external fun nativeIsModelCached(packId: String): Boolean
+    private external fun nativeReleaseModelCache()
 
     private external fun nativeInspectModelPack(
         modelsRootDir: String,
@@ -37,6 +50,7 @@ object NativePhotoBridge {
     ): LongArray
 
     private external fun nativeProcessBitmap(
+        requestHandle: Long,
         srcBitmap: Bitmap,
         dstBitmap: Bitmap,
         contentType: Int,
@@ -53,6 +67,24 @@ object NativePhotoBridge {
         progressListener: NativeProgressListener?,
     ): Int
 
+    fun createRequest(): Long =
+        if (isLoaded) runCatching { nativeCreateRequest() }.getOrDefault(0L) else 0L
+
+    fun cancelRequest(handle: Long) {
+        if (isLoaded && handle > 0L) {
+            runCatching { nativeCancelRequest(handle) }
+        }
+    }
+
+    fun isRequestCancelled(handle: Long): Boolean =
+        if (isLoaded && handle > 0L) runCatching { nativeIsRequestCancelled(handle) }.getOrDefault(false) else false
+
+    fun destroyRequest(handle: Long) {
+        if (isLoaded && handle > 0L) {
+            runCatching { nativeDestroyRequest(handle) }
+        }
+    }
+
     fun cancel() {
         if (isLoaded) {
             runCatching { nativeCancel() }
@@ -67,6 +99,25 @@ object NativePhotoBridge {
 
     fun hasNeon(): Boolean =
         if (isLoaded) runCatching { nativeHasNeon() }.getOrDefault(false) else false
+
+    fun hasVulkanLoader(): Boolean =
+        if (isLoaded) runCatching { nativeHasVulkanLoader() }.getOrDefault(false) else false
+
+    fun prepareModelCache(modelsRootDir: String, packId: String, useGpu: Boolean): Boolean =
+        if (isLoaded) {
+            runCatching { nativePrepareModelCache(modelsRootDir, packId, useGpu) }.getOrDefault(false)
+        } else {
+            false
+        }
+
+    fun isModelCached(packId: String): Boolean =
+        if (isLoaded) runCatching { nativeIsModelCached(packId) }.getOrDefault(false) else false
+
+    fun releaseModelCache() {
+        if (isLoaded) {
+            runCatching { nativeReleaseModelCache() }
+        }
+    }
 
     fun inspectModelPack(modelsRootDir: String, packId: String): ModelPackDiskStats? {
         if (!isLoaded) return null
@@ -90,6 +141,7 @@ object NativePhotoBridge {
         config: PhotoConfig,
         tileSize: Int,
         previewMode: Boolean,
+        requestHandle: Long = 0L,
         progressListener: NativeProgressListener? = null,
     ): Result<Bitmap> {
         if (!isLoaded) {
@@ -112,6 +164,7 @@ object NativePhotoBridge {
             EnhancementLevel.RECREATE -> 2
         }
         val code = nativeProcessBitmap(
+            requestHandle = requestHandle,
             srcBitmap = srcBitmap,
             dstBitmap = dstBitmap,
             contentType = contentCode,

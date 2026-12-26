@@ -16,6 +16,8 @@ import com.nexo.ai4k.core.model.PhotoConfig
 import com.nexo.ai4k.core.model.ProcessingState
 import com.nexo.ai4k.core.model.Step
 import com.nexo.ai4k.core.model.StepStatus
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -46,25 +48,44 @@ class NativePhotoProcessingEngine(
         PhotoStageId.SHARPEN_CAS,
     )
 
+    private val activePreviewHandle = AtomicLong(0L)
+    private val activeExportHandle = AtomicLong(0L)
+
     override fun renderPreview(
         source: Bitmap,
         config: PhotoConfig,
         tileSize: Int,
     ): Result<Bitmap> {
+        val handle = NativePhotoBridge.createRequest()
+        val prevHandle = activePreviewHandle.getAndSet(handle)
+        if (prevHandle > 0L) {
+            NativePhotoBridge.cancelRequest(prevHandle)
+        }
         val dst = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-        return NativePhotoBridge.processBitmap(
-            srcBitmap = source,
-            dstBitmap = dst,
-            config = config,
-            tileSize = tileSize,
-            previewMode = true,
-        ).onFailure {
-            dst.recycle()
+        return try {
+            NativePhotoBridge.processBitmap(
+                srcBitmap = source,
+                dstBitmap = dst,
+                config = config,
+                tileSize = tileSize,
+                previewMode = true,
+                requestHandle = handle,
+            ).onFailure {
+                dst.recycle()
+            }
+        } finally {
+            activePreviewHandle.compareAndSet(handle, 0L)
+            NativePhotoBridge.destroyRequest(handle)
         }
     }
 
     override fun cancelCurrent() {
-        NativePhotoBridge.cancel()
+        val exportHandle = activeExportHandle.get()
+        if (exportHandle > 0L) {
+            NativePhotoBridge.cancelRequest(exportHandle)
+        } else {
+            NativePhotoBridge.cancel()
+        }
     }
 
     override fun process(projectId: String): Flow<ProcessingState> = channelFlow {
@@ -117,6 +138,8 @@ class NativePhotoProcessingEngine(
 
         var srcBitmap: Bitmap? = null
         var dstBitmap: Bitmap? = null
+        val exportHandle = NativePhotoBridge.createRequest()
+        activeExportHandle.set(exportHandle)
         try {
             // Decode safely with EXIF orientation (cap input decode at 2048px for predictable RAM on mobile)
             srcBitmap = PhotoMediaHelper.decodeOrientedBitmap(
@@ -170,6 +193,13 @@ class NativePhotoProcessingEngine(
             }
 
             NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.readMaxWorkerCount())
+            val modelsRoot = File(appContext.filesDir, "models").absolutePath
+            val packId = if (config.level == com.nexo.ai4k.core.model.EnhancementLevel.RECREATE) "dreamshaper_sd15" else "core_sr"
+            NativePhotoBridge.prepareModelCache(
+                modelsRootDir = modelsRoot,
+                packId = packId,
+                useGpu = NativePhotoBridge.hasVulkanLoader(),
+            )
 
             val result = NativePhotoBridge.processBitmap(
                 srcBitmap = srcBitmap,
@@ -177,6 +207,7 @@ class NativePhotoProcessingEngine(
                 config = config,
                 tileSize = tileSize,
                 previewMode = false,
+                requestHandle = exportHandle,
                 progressListener = listener,
             )
 
@@ -219,7 +250,7 @@ class NativePhotoProcessingEngine(
                 ),
             )
         } catch (ce: CancellationException) {
-            NativePhotoBridge.cancel()
+            NativePhotoBridge.cancelRequest(exportHandle)
             throw ce
         } catch (t: Throwable) {
             send(
@@ -231,6 +262,8 @@ class NativePhotoProcessingEngine(
                 ),
             )
         } finally {
+            activeExportHandle.compareAndSet(exportHandle, 0L)
+            NativePhotoBridge.destroyRequest(exportHandle)
             withContext(Dispatchers.Default) {
                 srcBitmap?.takeIf { !it.isRecycled }?.recycle()
                 dstBitmap?.takeIf { !it.isRecycled }?.recycle()

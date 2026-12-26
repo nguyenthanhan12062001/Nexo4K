@@ -2,7 +2,7 @@ name: "Nexo4K Android Toolchain Setup"
 description: "Configures JDK 21, Python 3.11, Gradle cache, and exact Android SDK/NDK/CMake toolchain without upgrading project versions."
 inputs:
   install-android-sdk:
-    description: "Whether to install Android SDK 37, NDK 28.2.13676358, and CMake 3.22.1"
+    description: "Whether to install Android SDK 37.0 (platforms;android-37.0), NDK 28.2.13676358, and CMake 3.22.1"
     required: false
     default: "true"
   python-version:
@@ -33,11 +33,41 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-        yes | "$SDKMANAGER" --licenses >/dev/null || true
-        "$SDKMANAGER" --install \
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        SDKMANAGER=""
+        if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+        elif command -v sdkmanager >/dev/null 2>&1; then
+          SDKMANAGER="$(command -v sdkmanager)"
+        else
+          SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -type f -name sdkmanager | head -n 1 || true)"
+        fi
+        if [ -z "$SDKMANAGER" ]; then
+          echo "ERROR: sdkmanager not found under ${SDK_ROOT}" >&2
+          exit 1
+        fi
+
+        echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+        echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+
+        yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+
+        # Android SDK 37 is published as platforms;android-37.0 (matching compileSdk release(37) { minorApiLevel = 0 }).
+        PLATFORM_PKG="platforms;android-37.0"
+        CHANNEL_FLAG=""
+        if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep -q "platforms;android-37.0"; then
+          if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 2>/dev/null | grep -q "platforms;android-37.0"; then
+            CHANNEL_FLAG="--channel=3"
+          elif "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>/dev/null | grep -qE "platforms;android-37[[:space:]|]"; then
+            PLATFORM_PKG="platforms;android-37"
+          else
+            CHANNEL_FLAG="--channel=3"
+          fi
+        fi
+
+        "$SDKMANAGER" --sdk_root="$SDK_ROOT" ${CHANNEL_FLAG} --install \
           "platform-tools" \
-          "platforms;android-37" \
+          "${PLATFORM_PKG}" \
           "build-tools;37.0.0" \
           "ndk;28.2.13676358" \
           "cmake;3.22.1"

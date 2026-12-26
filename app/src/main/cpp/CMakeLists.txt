@@ -57,3 +57,11 @@ target_link_libraries(
     ${jnigraphics-lib}
     ${log-lib}
 )
+
+# Android 15/16+ 16 KB page size compliance (matches Play policy requirement)
+target_link_options(
+    nexo4k_native
+    PRIVATE
+    "-Wl,-z,max-page-size=16384"
+)
+

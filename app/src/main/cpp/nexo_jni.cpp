@@ -4,6 +4,9 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 
 #include "model_registry.hpp"
 #include "photo_filters.hpp"
@@ -16,6 +19,16 @@
 namespace {
 
 std::atomic<bool> gCancelRequested{false};
+std::mutex gRequestMutex;
+int64_t gNextRequestId = 1;
+std::unordered_map<int64_t, std::shared_ptr<std::atomic<bool>>> gRequestFlags;
+
+std::shared_ptr<std::atomic<bool>> lookupRequestFlag(jlong handle) {
+    if (handle <= 0) return nullptr;
+    std::lock_guard<std::mutex> lock(gRequestMutex);
+    auto it = gRequestFlags.find(static_cast<int64_t>(handle));
+    return it != gRequestFlags.end() ? it->second : nullptr;
+}
 
 struct BitmapLockGuard {
     JNIEnv* env = nullptr;
@@ -70,11 +83,61 @@ nexo::EnhancementLevel toLevel(jint v) noexcept {
 
 }  // namespace
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCreateRequest(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gRequestMutex);
+    const int64_t id = gNextRequestId++;
+    gRequestFlags.emplace(id, std::make_shared<std::atomic<bool>>(false));
+    return static_cast<jlong>(id);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancelRequest(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle) {
+    if (handle <= 0) {
+        gCancelRequested.store(true, std::memory_order_relaxed);
+        return;
+    }
+    if (auto flag = lookupRequestFlag(handle)) {
+        flag->store(true, std::memory_order_relaxed);
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsRequestCancelled(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle) {
+    if (handle <= 0) {
+        return gCancelRequested.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
+    }
+    auto flag = lookupRequestFlag(handle);
+    return (flag && flag->load(std::memory_order_relaxed)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeDestroyRequest(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jlong handle) {
+    if (handle <= 0) return;
+    std::lock_guard<std::mutex> lock(gRequestMutex);
+    gRequestFlags.erase(static_cast<int64_t>(handle));
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancel(
     JNIEnv* /* env */,
     jobject /* thiz */) {
     gCancelRequested.store(true, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lock(gRequestMutex);
+    for (auto& [_, flag] : gRequestFlags) {
+        flag->store(true, std::memory_order_relaxed);
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -96,10 +159,59 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasNeon(
 #endif
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasVulkanLoader(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+    return nexo::probeVulkanLoader() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativePrepareModelCache(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring modelsRootDir,
+    jstring packId,
+    jboolean useGpu) {
+    if (!modelsRootDir || !packId) return JNI_FALSE;
+    const char* rootChars = env->GetStringUTFChars(modelsRootDir, nullptr);
+    const char* packChars = env->GetStringUTFChars(packId, nullptr);
+    bool ok = false;
+    if (rootChars && packChars) {
+        ok = nexo::prepareCachedModel(rootChars, packChars, useGpu == JNI_TRUE);
+    }
+    if (rootChars) env->ReleaseStringUTFChars(modelsRootDir, rootChars);
+    if (packChars) env->ReleaseStringUTFChars(packId, packChars);
+    return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsModelCached(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jstring packId) {
+    if (!packId) return JNI_FALSE;
+    const char* packChars = env->GetStringUTFChars(packId, nullptr);
+    bool cached = false;
+    if (packChars) {
+        cached = nexo::isModelCached(packChars);
+        env->ReleaseStringUTFChars(packId, packChars);
+    }
+    return cached ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeReleaseModelCache(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+    nexo::releaseModelCache();
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
     JNIEnv* env,
     jobject /* thiz */,
+    jlong requestHandle,
     jobject srcBitmap,
     jobject dstBitmap,
     jint contentType,
@@ -115,7 +227,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
     jboolean previewMode,
     jobject progressListener) {
     try {
-        if (!previewMode) {
+        if (requestHandle <= 0 && !previewMode) {
             gCancelRequested.store(false, std::memory_order_relaxed);
         }
 
@@ -160,7 +272,11 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
             .previewMode = (previewMode == JNI_TRUE),
         };
 
-        auto cancelCheck = [previewMode]() -> bool {
+        auto reqFlag = lookupRequestFlag(requestHandle);
+        auto cancelCheck = [previewMode, reqFlag]() -> bool {
+            if (reqFlag) {
+                return reqFlag->load(std::memory_order_relaxed);
+            }
             return (!previewMode) && gCancelRequested.load(std::memory_order_relaxed);
         };
 

@@ -24,7 +24,7 @@ Keystore chỉ được giải mã tạm vào `$RUNNER_TEMP/upload-key.jks` tron
 
 ## 2. Kiến trúc Workflows (`.github/workflows/` & `.github/actions/`)
 - **Composite Actions nội bộ:**
-  - `.github/actions/android-setup/action.yml` — Cài đúng JDK 21, Python 3.11, Gradle cache, Android SDK 37, Build Tools 37.0.0, NDK `28.2.13676358`, CMake `3.22.1`.
+  - `.github/actions/android-setup/action.yml` — Cài đúng JDK 21, Python 3.11, Gradle cache, Android SDK 37.0 (`platforms;android-37.0`), Build Tools 37.0.0, NDK `28.2.13676358`, CMake `3.22.1`.
   - `.github/actions/write-provenance/action.yml` — Ghi `build-provenance.json` + Step Summary tách rõ `workflowMilestoneTag`, `commitSha`, `gitRef`, `app.versionName/versionCode`, danh sách Actions đã ghim SHA-40, kết quả job và SHA-256 artifact.
 - **Workflows:**
   - `workflow-validation.yml` — Kiểm tra cú pháp YAML, `jobs`/`needs`, quyền tối thiểu, allow-list secrets, SHA-40 pinning, diff breaking-change, chạy `test_system.py` và `:validateAppVersion` (full Git history).
