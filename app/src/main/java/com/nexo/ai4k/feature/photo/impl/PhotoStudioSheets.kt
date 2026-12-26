@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.nexo.ai4k.R
+import com.nexo.ai4k.core.data.PhotoMediaHelper
 import com.nexo.ai4k.core.designsystem.components.SelectablePill
 import com.nexo.ai4k.core.designsystem.theme.NexoTheme
 import com.nexo.ai4k.core.model.ContentType
@@ -63,13 +64,8 @@ import com.nexo.ai4k.feature.photo.api.PhotoSheet
 import com.nexo.ai4k.feature.photo.api.PhotoStudioUiState
 import kotlin.math.roundToInt
 
-fun resolvePhotoModel(uriString: String?): Any = when {
-    uriString.isNullOrBlank() -> R.drawable.img_sample_portrait
-    uriString == "drawable://portrait" -> R.drawable.img_sample_portrait
-    uriString == "drawable://landscape" -> R.drawable.img_sample_landscape
-    uriString == "drawable://anime" -> R.drawable.img_sample_anime
-    else -> uriString
-}
+fun resolvePhotoModel(uriString: String?): Any? =
+    PhotoMediaHelper.resolveDisplayModel(uriString)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -228,15 +224,34 @@ fun PhotoStudioSheets(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    val beforeModel: Any = state.previewOriginal?.takeIf { !it.isRecycled }
+                    val beforeModel: Any? = state.previewOriginal?.takeIf { !it.isRecycled }
                         ?: resolvePhotoModel(state.photoUri)
-                    val afterModel: Any = state.previewEnhanced?.takeIf { !it.isRecycled }
+                    val afterModel: Any? = state.previewEnhanced?.takeIf { !it.isRecycled }
                         ?: state.resultUri?.let { resolvePhotoModel(it) }
                         ?: beforeModel
-                    BeforeAfterSlider(
-                        beforeModel = beforeModel,
-                        afterModel = afterModel,
-                    )
+                    if (beforeModel != null && afterModel != null) {
+                        BeforeAfterSlider(
+                            beforeModel = beforeModel,
+                            afterModel = afterModel,
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(4f / 3f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF0A0A14))
+                                .border(1.dp, NexoTheme.extended.outlineSubtle, RoundedCornerShape(14.dp))
+                                .padding(20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.photo_pick_required_msg),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
 
                 PhotoSheet.EXPORT -> {

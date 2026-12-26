@@ -53,18 +53,39 @@ class PhotoStudioViewModel(
             // Hydrate once from saved PhotoConfig or project thumbnail
             val project = withContext(Dispatchers.IO) { projectRepository.getProject(projectId) }
             val saved = withContext(Dispatchers.IO) { projectRepository.getPhotoConfig(projectId) }
-            val initial = saved ?: PhotoConfig(
+            val rawUri = saved?.photoUri ?: project?.thumbnailUri
+            val validPhoto = rawUri?.takeIf { PhotoMediaHelper.isLocalPhotoReadable(appContext, it) }
+            val validResult = saved?.resultUri?.takeIf { PhotoMediaHelper.isLocalPhotoReadable(appContext, it) }
+            val initial = (saved ?: PhotoConfig(projectId = projectId)).copy(
                 projectId = projectId,
-                photoUri = project?.thumbnailUri,
+                photoUri = validPhoto,
+                resultUri = validResult,
             )
             applyConfig(initial)
-            refreshDimensions(initial.photoUri, initial.exportResolution)
-            schedulePreviewRender(immediate = true)
+            if (validPhoto != null) {
+                refreshDimensions(validPhoto, initial.exportResolution)
+                schedulePreviewRender(immediate = true)
+            } else {
+                cachedSourceBitmap = null
+                lastRenderedSourceUri = null
+                _uiState.update {
+                    it.copy(
+                        previewOriginal = null,
+                        previewEnhanced = null,
+                        sourceWidth = 0,
+                        sourceHeight = 0,
+                        targetWidth = 0,
+                        targetHeight = 0,
+                        isRenderingPreview = false,
+                    )
+                }
+            }
 
             // Observe resultUri updates emitted after ProcessingScreen finishes
             projectRepository.observePhotoConfig(projectId).collect { updated ->
-                if (updated != null && updated.resultUri != _uiState.value.resultUri) {
-                    _uiState.update { it.copy(resultUri = updated.resultUri) }
+                val newResult = updated?.resultUri?.takeIf { PhotoMediaHelper.isLocalPhotoReadable(appContext, it) }
+                if (newResult != _uiState.value.resultUri) {
+                    _uiState.update { it.copy(resultUri = newResult) }
                 }
             }
         }
@@ -95,25 +116,38 @@ class PhotoStudioViewModel(
         }
     }
 
-    fun importPickedPhoto(uri: Uri) {
+    fun importPickedPhoto(uri: Uri, onError: (String) -> Unit = {}) {
         val projectId = _uiState.value.projectId
+        _uiState.update { it.copy(isImporting = true) }
         viewModelScope.launch {
             val imported = withContext(Dispatchers.IO) {
                 PhotoMediaHelper.importPhotoToAppStorage(appContext, uri, projectId)
             }
             imported.onSuccess { localUri ->
+                saveJob?.cancel()
+                previewJob?.cancel()
+                cachedSourceBitmap = null
+                lastRenderedSourceUri = null
                 _uiState.update {
                     it.copy(
                         photoUri = localUri,
                         resultUri = null,
+                        previewOriginal = null,
+                        previewEnhanced = null,
+                        isImporting = false,
+                        showingAfter = true,
                     )
                 }
+                val updatedConfig = _uiState.value.toPhotoConfig().copy(updatedAt = System.currentTimeMillis())
                 withContext(Dispatchers.IO) {
+                    projectRepository.savePhotoConfig(updatedConfig)
                     projectRepository.updateThumbnail(projectId, localUri)
                 }
                 refreshDimensions(localUri, _uiState.value.exportResolution)
-                persistConfig()
                 schedulePreviewRender(immediate = true)
+            }.onFailure { err ->
+                _uiState.update { it.copy(isImporting = false) }
+                onError(err.message ?: "Cannot import selected photo")
             }
         }
     }
@@ -199,8 +233,13 @@ class PhotoStudioViewModel(
     }
 
     fun exportToGallery(onComplete: (Result<String>) -> Unit) {
-        if (_uiState.value.isExporting) return
-        val snapshot = _uiState.value.toPhotoConfig()
+        val current = _uiState.value
+        if (current.isExporting) return
+        if (!current.hasPhoto) {
+            onComplete(Result.failure(IllegalStateException("No source photo selected")))
+            return
+        }
+        val snapshot = current.toPhotoConfig()
         _uiState.update { it.copy(isExporting = true) }
 
         viewModelScope.launch {
@@ -264,8 +303,13 @@ class PhotoStudioViewModel(
     }
 
     fun shareEnhancedPhoto(onReady: (Result<Pair<Uri, String>>) -> Unit) {
-        if (_uiState.value.isSharing || _uiState.value.isExporting) return
-        val snapshot = _uiState.value.toPhotoConfig()
+        val current = _uiState.value
+        if (current.isSharing || current.isExporting) return
+        if (!current.hasPhoto) {
+            onReady(Result.failure(IllegalStateException("No source photo selected")))
+            return
+        }
+        val snapshot = current.toPhotoConfig()
         _uiState.update { it.copy(isSharing = true) }
 
         viewModelScope.launch {
@@ -347,6 +391,17 @@ class PhotoStudioViewModel(
 
     private fun schedulePreviewRender(immediate: Boolean = false) {
         previewJob?.cancel()
+        val photoUri = _uiState.value.photoUri
+        if (photoUri.isNullOrBlank() || photoUri.startsWith("drawable://")) {
+            _uiState.update {
+                it.copy(
+                    previewOriginal = null,
+                    previewEnhanced = null,
+                    isRenderingPreview = false,
+                )
+            }
+            return
+        }
         previewJob = viewModelScope.launch {
             if (!immediate) {
                 delay(140)
@@ -356,8 +411,9 @@ class PhotoStudioViewModel(
             _uiState.update { it.copy(isRenderingPreview = true) }
 
             val rendered = withContext(Dispatchers.Default) {
-                val src = if (cachedSourceBitmap != null &&
-                    lastRenderedSourceUri == config.photoUri &&
+                val uriChanged = lastRenderedSourceUri != config.photoUri
+                val src = if (!uriChanged &&
+                    cachedSourceBitmap != null &&
                     cachedSourceBitmap?.isRecycled == false
                 ) {
                     cachedSourceBitmap!!
@@ -365,7 +421,7 @@ class PhotoStudioViewModel(
                     PhotoMediaHelper.decodeOrientedBitmap(
                         context = appContext,
                         uriString = config.photoUri,
-                        maxLongEdge = 640,
+                        maxLongEdge = 720,
                     ).getOrNull()?.also { decoded ->
                         cachedSourceBitmap = decoded
                         lastRenderedSourceUri = config.photoUri
@@ -383,15 +439,15 @@ class PhotoStudioViewModel(
                 if (out == null && !dst.isRecycled) {
                     dst.recycle()
                 }
-                src to out
+                Triple(src, out, uriChanged)
             }
 
             if (rendered != null) {
-                val (orig, enh) = rendered
+                val (orig, enh, uriChanged) = rendered
                 _uiState.update {
                     it.copy(
                         previewOriginal = orig,
-                        previewEnhanced = enh ?: it.previewEnhanced,
+                        previewEnhanced = enh ?: if (uriChanged) null else it.previewEnhanced,
                         isRenderingPreview = false,
                     )
                 }

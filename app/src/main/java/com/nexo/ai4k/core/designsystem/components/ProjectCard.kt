@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,34 +32,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import com.nexo.ai4k.R
 import com.nexo.ai4k.core.common.Formatters
+import com.nexo.ai4k.core.data.PhotoMediaHelper
 import com.nexo.ai4k.core.designsystem.theme.NexoColors
 import com.nexo.ai4k.core.designsystem.theme.NexoTheme
 import com.nexo.ai4k.core.model.MediaType
 import com.nexo.ai4k.core.model.Project
-
-@Composable
-fun resolveProjectImageModel(thumbnailUri: String?, type: MediaType): Any {
-    return when {
-        thumbnailUri == "drawable://landscape" -> R.drawable.img_sample_landscape
-        thumbnailUri == "drawable://portrait" -> R.drawable.img_sample_portrait
-        thumbnailUri == "drawable://anime" -> R.drawable.img_sample_anime
-        !thumbnailUri.isNullOrBlank() -> thumbnailUri
-        type == MediaType.PHOTO -> R.drawable.img_sample_landscape
-        else -> R.drawable.img_sample_portrait
-    }
-}
 
 @Composable
 fun ProjectCard(
@@ -71,18 +59,8 @@ fun ProjectCard(
 ) {
     val shape = RoundedCornerShape(12.dp)
     var menuExpanded by remember { mutableStateOf(false) }
-    val imageModel = resolveProjectImageModel(project.thumbnailUri, project.type)
-    val fallbackRes = if (project.type == MediaType.PHOTO) {
-        R.drawable.img_sample_landscape
-    } else {
-        R.drawable.img_sample_portrait
-    }
-    val previewPainter = if (LocalInspectionMode.current && imageModel is Int) {
-        painterResource(imageModel)
-    } else if (LocalInspectionMode.current) {
-        painterResource(fallbackRes)
-    } else {
-        null
+    val imageModel = remember(project.thumbnailUri) {
+        PhotoMediaHelper.resolveDisplayModel(project.thumbnailUri)
     }
 
     val timeLabel = when (val bucket = Formatters.classifyTimestamp(project.createdAt)) {
@@ -108,16 +86,24 @@ fun ProjectCard(
             .testTag("project_card_${project.id}"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(
-            model = imageModel,
-            contentDescription = project.name,
-            placeholder = previewPainter,
-            error = painterResource(fallbackRes),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(84.dp)
-                .clip(RoundedCornerShape(10.dp)),
-        )
+        val thumbModifier = Modifier
+            .size(84.dp)
+            .clip(RoundedCornerShape(10.dp))
+
+        if (imageModel != null) {
+            SubcomposeAsyncImage(
+                model = imageModel,
+                contentDescription = project.name,
+                contentScale = ContentScale.Crop,
+                loading = { ProjectEmptyThumb(type = project.type) },
+                error = { ProjectEmptyThumb(type = project.type) },
+                modifier = thumbModifier,
+            )
+        } else {
+            Box(modifier = thumbModifier) {
+                ProjectEmptyThumb(type = project.type)
+            }
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column(
             modifier = Modifier.weight(1f),
@@ -208,5 +194,32 @@ fun ProjectCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ProjectEmptyThumb(type: MediaType) {
+    val start = if (type == MediaType.PHOTO) NexoTheme.extended.primaryStart else NexoTheme.extended.primaryEnd
+    val end = if (type == MediaType.PHOTO) NexoTheme.extended.primaryEnd else NexoColors.ChipVideoBg
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        start.copy(alpha = 0.28f),
+                        end.copy(alpha = 0.18f),
+                    ),
+                ),
+            )
+            .border(1.dp, NexoTheme.extended.outlineSubtle.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (type == MediaType.PHOTO) Icons.Rounded.Image else Icons.Rounded.Videocam,
+            contentDescription = null,
+            tint = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.size(28.dp),
+        )
     }
 }

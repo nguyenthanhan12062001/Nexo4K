@@ -308,10 +308,29 @@ abstract class ValidateAppVersionTask : DefaultTask() {
       errors += "releases[] must not be empty."
     }
 
-    val stableRegex = Regex("^[0-9]+\\.[0-9]+\\.[0-9]+$")
-    val betaRegex = Regex("^[0-9]+\\.[0-9]+\\.[0-9]+-beta\\.[1-9][0-9]*$")
+    val stableRegex = Regex("^[0-9]+\\.[0-9]\\.[0-9]$")
+    val betaRegex = Regex("^[0-9]+\\.[0-9]\\.[0-9]-beta\\.[1-9][0-9]*$")
     val dateRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
     val shaRegex = Regex("^[0-9a-f]{7,40}$")
+
+    fun parseVersionTuple(versionName: String): List<Int>? {
+      val parts = versionName.split("-beta.")
+      val xyz = parts[0].split(".")
+      if (xyz.size != 3) return null
+      val x = xyz[0].toIntOrNull() ?: return null
+      val y = xyz[1].toIntOrNull() ?: return null
+      val z = xyz[2].toIntOrNull() ?: return null
+      if (y !in 0..9 || z !in 0..9) return null
+      val betaNum = if (parts.size == 2) (parts[1].toIntOrNull() ?: return null) else Int.MAX_VALUE
+      return listOf(x, y, z, betaNum)
+    }
+
+    fun compareVersionTuples(a: List<Int>, b: List<Int>): Int {
+      for (i in 0 until 4) {
+        if (a[i] != b[i]) return a[i].compareTo(b[i])
+      }
+      return 0
+    }
 
     val seenCodes = mutableMapOf<Int, String>()
     val seenNames = mutableSetOf<String>()
@@ -326,8 +345,12 @@ abstract class ValidateAppVersionTask : DefaultTask() {
         errors += "$ctx: minSupportedVersionCode (${entry.minSupportedVersionCode}) > versionCode (${entry.versionCode})."
       }
       when (entry.channel) {
-        "stable" -> if (!stableRegex.matches(entry.versionName)) errors += "$ctx: Stable versionName must match X.Y.Z."
-        "beta" -> if (!betaRegex.matches(entry.versionName)) errors += "$ctx: Beta versionName must match X.Y.Z-beta.N (N >= 1)."
+        "stable" -> if (!stableRegex.matches(entry.versionName)) {
+          errors += "$ctx: Stable versionName must match X.Y.Z with Y and Z in 0..9 (overflow carries over, e.g. 1.0.9 -> 1.1.0, 1.9.0 -> 2.0.0)."
+        }
+        "beta" -> if (!betaRegex.matches(entry.versionName)) {
+          errors += "$ctx: Beta versionName must match X.Y.Z-beta.N with Y and Z in 0..9 and N >= 1."
+        }
         else -> errors += "$ctx: invalid channel '${entry.channel}'."
       }
       if (entry.tag.startsWith("wf-v")) errors += "$ctx: tag '${entry.tag}' uses reserved workflow prefix 'wf-v'."
@@ -361,7 +384,17 @@ abstract class ValidateAppVersionTask : DefaultTask() {
         }
         return
       }
-      val highest = chReleases.maxBy { it.versionCode }
+      val ordered = chReleases.sortedBy { it.versionCode }
+      for (i in 1 until ordered.size) {
+        val prev = ordered[i - 1]
+        val cur = ordered[i]
+        val prevTuple = parseVersionTuple(prev.versionName)
+        val curTuple = parseVersionTuple(cur.versionName)
+        if (prevTuple != null && curTuple != null && compareVersionTuples(curTuple, prevTuple) <= 0) {
+          errors += "Channel '${ch.name}' version regression: '${cur.versionName}' (code=${cur.versionCode}) must be > '${prev.versionName}' (code=${prev.versionCode})."
+        }
+      }
+      val highest = ordered.last()
       if (ch.status == "empty") errors += "Channel '${ch.name}' has releases so status cannot be 'empty'."
       if (ch.latestVersionName != highest.versionName || ch.latestVersionCode != highest.versionCode) {
         errors += "Channel '${ch.name}' latest pointer (${ch.latestVersionName}/${ch.latestVersionCode}) must match highest ${ch.name} release (${highest.versionName}/${highest.versionCode})."

@@ -22,6 +22,7 @@ data class PhotoStudioUiState(
     val previewOriginal: Bitmap? = null,
     val previewEnhanced: Bitmap? = null,
     val isRenderingPreview: Boolean = false,
+    val isImporting: Boolean = false,
     val isExporting: Boolean = false,
     val isSharing: Boolean = false,
     val sourceWidth: Int = 0,
@@ -46,6 +47,12 @@ data class PhotoStudioUiState(
     val exportQuality: Int = 92,
     val activeSheet: PhotoSheet = PhotoSheet.NONE,
 ) {
+    val hasPhoto: Boolean
+        get() = !photoUri.isNullOrBlank() && !photoUri.startsWith("drawable://")
+
+    val hasResult: Boolean
+        get() = !resultUri.isNullOrBlank() && !resultUri.startsWith("drawable://")
+
     fun toPhotoConfig(): PhotoConfig = PhotoConfig(
         projectId = projectId,
         photoUri = photoUri,

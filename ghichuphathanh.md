@@ -28,5 +28,6 @@
 - `libOpenCL.so` (Android 13+): Cần khai báo `<uses-native-library android:name="libOpenCL.so" android:required="false" />` trong `AndroidManifest.xml` khi tích hợp MNN OpenCL.
 - `allowBackup`: Xem xét loại trừ thư mục `models/` lớn khỏi Auto Backup (`backup_rules.xml`, `data_extraction_rules.xml`) khi bắt đầu lưu model thật.
 
-## 5. Tài sản hình ảnh mẫu
-- Ảnh mẫu `img_sample_portrait`, `img_sample_landscape`, `img_sample_anime`, `img_welcome_bg` được tạo phục vụ UI preview/showcase; có thể thay bằng ảnh riêng bất kỳ lúc nào.
+## 5. Tài sản hình ảnh & Trạng thái trống
+- Đã loại bỏ toàn bộ ảnh mẫu ví dụ (`img_sample_*`) và dữ liệu seed mẫu; các màn hình Dự án, Photo Studio và Video Studio dùng trạng thái Empty State động theo Material 3 cho đến khi người dùng tự chọn ảnh/video thật.
+- Chỉ giữ `img_welcome_bg` làm nền màn hình chào mừng lần đầu.

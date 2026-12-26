@@ -270,37 +270,6 @@ class RoomProjectRepository(
         markSeeded: suspend () -> Unit,
     ) {
         if (isSeededAlready) return
-        val now = System.currentTimeMillis()
-        val hourMs = 3_600_000L
-        val dayMs = 86_400_000L
-        dao.upsertAll(
-            listOf(
-                ProjectEntity(
-                    id = "seed_dalat",
-                    name = "Ảnh du lịch Đà Lạt",
-                    type = MediaType.PHOTO.name,
-                    createdAt = now - hourMs,
-                    fileCount = 12,
-                    thumbnailUri = "drawable://landscape",
-                ),
-                ProjectEntity(
-                    id = "seed_tiktok",
-                    name = "Video hot Tiktok",
-                    type = MediaType.VIDEO.name,
-                    createdAt = now - dayMs - 2 * hourMs,
-                    fileCount = 1,
-                    thumbnailUri = "drawable://portrait",
-                ),
-                ProjectEntity(
-                    id = "seed_beach",
-                    name = "Phong cảnh biển",
-                    type = MediaType.PHOTO.name,
-                    createdAt = now - 3 * dayMs,
-                    fileCount = 8,
-                    thumbnailUri = "drawable://landscape",
-                ),
-            ),
-        )
         markSeeded()
     }
 

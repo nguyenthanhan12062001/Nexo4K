@@ -5,6 +5,7 @@ import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +36,9 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HdrOn
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Save
@@ -67,25 +70,27 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
 import com.nexo.ai4k.R
 import com.nexo.ai4k.core.common.Formatters
 import com.nexo.ai4k.core.designsystem.components.GradientButton
@@ -155,12 +160,6 @@ fun VideoStudioScreen(
         videoPicker.launch(
             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly),
         )
-    }
-
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_sample_landscape)
-    } else {
-        null
     }
 
     var activeVideoView by remember { mutableStateOf<VideoView?>(null) }
@@ -320,57 +319,89 @@ fun VideoStudioScreen(
                         .border(1.dp, NexoTheme.extended.outlineSubtle, RoundedCornerShape(14.dp)),
                 ) {
                     if (!uiState.hasVideo) {
-                        AsyncImage(
-                            model = R.drawable.img_sample_landscape,
-                            contentDescription = stringResource(R.string.cd_video_preview),
-                            placeholder = previewPainter,
-                            error = painterResource(R.drawable.img_sample_landscape),
-                            contentScale = ContentScale.Crop,
-                            alpha = 0.35f,
+                        val primaryStart = NexoTheme.extended.primaryStart
+                        val primaryEnd = NexoTheme.extended.primaryEnd
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clickable(onClick = openPicker),
-                        )
-                        Column(
-                            modifier = Modifier
-                                .align(Alignment.Center)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            Color(0xFF0E1022),
+                                            Color(0xFF161634),
+                                            Color(0xFF0A0C18),
+                                        ),
+                                    ),
+                                )
                                 .clickable(onClick = openPicker)
-                                .padding(16.dp)
+                                .padding(12.dp)
                                 .testTag("video_pick_empty"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(NexoTheme.extended.primaryGradient),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (uiState.isImporting) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp,
-                                        color = Color.White,
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.VideoLibrary,
-                                        contentDescription = stringResource(R.string.video_pick_cta),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(26.dp),
-                                    )
-                                }
+                            Canvas(modifier = Modifier.matchParentSize()) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(primaryStart.copy(alpha = 0.24f), Color.Transparent),
+                                        center = Offset(size.width * 0.5f, size.height * 0.42f),
+                                        radius = size.minDimension * 0.65f,
+                                    ),
+                                    center = Offset(size.width * 0.5f, size.height * 0.42f),
+                                    radius = size.minDimension * 0.65f,
+                                )
+                                drawRoundRect(
+                                    color = primaryEnd.copy(alpha = 0.4f),
+                                    cornerRadius = CornerRadius(10.dp.toPx()),
+                                    style = Stroke(
+                                        width = 1.2.dp.toPx(),
+                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+                                    ),
+                                )
                             }
-                            Text(
-                                text = if (uiState.isImporting) {
-                                    stringResource(R.string.video_importing_label)
-                                } else {
-                                    stringResource(R.string.video_pick_cta)
-                                },
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White,
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(54.dp)
+                                        .clip(CircleShape)
+                                        .background(NexoTheme.extended.primaryGradient)
+                                        .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (uiState.isImporting) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = Color.White,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VideoLibrary,
+                                            contentDescription = stringResource(R.string.video_pick_cta),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(26.dp),
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (uiState.isImporting) {
+                                        stringResource(R.string.video_importing_label)
+                                    } else {
+                                        stringResource(R.string.video_pick_cta)
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                )
+                                Text(
+                                    text = stringResource(R.string.video_empty_subtitle),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
                         }
                     } else if (uiState.isPlaying && !uiState.showFullscreenDialog && !activeUri.isNullOrBlank()) {
                         AndroidView(
@@ -418,14 +449,23 @@ fun VideoStudioScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            AsyncImage(
-                                model = R.drawable.img_sample_landscape,
-                                contentDescription = stringResource(R.string.cd_video_preview),
-                                placeholder = previewPainter,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.2f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF0E1022), Color(0xFF171936)),
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Movie,
+                                    contentDescription = stringResource(R.string.cd_video_preview),
+                                    tint = Color.White.copy(alpha = 0.25f),
+                                    modifier = Modifier.size(44.dp),
+                                )
+                            }
                         }
 
                         if (uiState.isRenderingPreview || uiState.isImporting) {
@@ -750,14 +790,26 @@ fun VideoStudioScreen(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            AsyncImage(
-                                model = R.drawable.img_sample_landscape,
-                                contentDescription = stringResource(R.string.cd_video_frame_thumb),
-                                placeholder = previewPainter,
-                                contentScale = ContentScale.Crop,
-                                alpha = 0.4f,
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                NexoTheme.extended.primaryStart.copy(alpha = 0.22f),
+                                                NexoTheme.extended.primaryEnd.copy(alpha = 0.14f),
+                                            ),
+                                        ),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Image,
+                                    contentDescription = stringResource(R.string.cd_video_frame_thumb),
+                                    tint = Color.White.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
                         }
                     }
                     Box(

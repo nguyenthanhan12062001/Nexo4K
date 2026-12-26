@@ -70,13 +70,13 @@
       "properties": {
         "versionName": {
           "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[1-9][0-9]*)?$"
+          "pattern": "^[0-9]+\\.[0-9]\\.[0-9](-beta\\.[1-9][0-9]*)?$"
         },
         "versionCode": { "type": "integer", "minimum": 1 },
         "channel": { "type": "string", "enum": ["stable", "beta"] },
         "tag": {
           "type": "string",
-          "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(-beta\\.[1-9][0-9]*)?$"
+          "pattern": "^v[0-9]+\\.[0-9]\\.[0-9](-beta\\.[1-9][0-9]*)?$"
         },
         "status": { "type": "string", "enum": ["draft", "released"] },
         "commit": {

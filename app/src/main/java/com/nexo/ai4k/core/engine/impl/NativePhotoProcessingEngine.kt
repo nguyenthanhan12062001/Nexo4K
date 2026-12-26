@@ -141,6 +141,18 @@ class NativePhotoProcessingEngine(
         val exportHandle = NativePhotoBridge.createRequest()
         activeExportHandle.set(exportHandle)
         try {
+            if (config.photoUri.isNullOrBlank() || config.photoUri.startsWith("drawable://")) {
+                send(
+                    ProcessingState(
+                        progress = 0f,
+                        etaSeconds = null,
+                        steps = buildSteps(0, completed = false),
+                        errorMessage = localizedContext.getString(R.string.photo_pick_required_msg),
+                    ),
+                )
+                return@channelFlow
+            }
+
             // Decode safely with EXIF orientation (cap input decode at 2048px for predictable RAM on mobile)
             srcBitmap = PhotoMediaHelper.decodeOrientedBitmap(
                 context = appContext,

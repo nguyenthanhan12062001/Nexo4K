@@ -4,16 +4,17 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import com.nexo.ai4k.R
 import com.nexo.ai4k.core.model.ExportFormat
 import com.nexo.ai4k.core.model.ExportResolution
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import kotlin.math.max
@@ -28,20 +29,72 @@ object PhotoMediaHelper {
     /**
      * Copies a picked content:// URI into app-private storage so the photo remains
      * readable across restarts without needing persistable URI grants or broad storage permissions.
+     * Validates that the copied file is non-empty and decodable (falling back to ImageDecoder
+     * conversion on API 28+ for formats like HEIC/AVIF or virtual picker streams).
      */
     fun importPhotoToAppStorage(context: Context, sourceUri: Uri, projectId: String): Result<String> =
         runCatching {
             val dir = File(context.filesDir, "sources").apply { mkdirs() }
-            val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-            val dest = File(dir, "${safeId}_${System.currentTimeMillis()}.jpg")
-            val input = context.contentResolver.openInputStream(sourceUri)
-                ?: error("Cannot open selected image stream")
-            input.use { src ->
-                FileOutputStream(dest).use { dst ->
-                    src.copyTo(dst)
+            val safeId = projectId.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "photo" }
+            val stamp = System.currentTimeMillis()
+            val tmpFile = File(dir, "${safeId}_${stamp}.tmp")
+
+            try {
+                val input = openInputStreamCompat(context, sourceUri)
+                if (input != null) {
+                    input.use { src ->
+                        FileOutputStream(tmpFile).use { dst ->
+                            src.copyTo(dst)
+                            dst.flush()
+                        }
+                    }
                 }
+
+                if (tmpFile.exists() && tmpFile.length() > 0L) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(tmpFile.absolutePath, bounds)
+                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                        val ext = extensionForMime(bounds.outMimeType)
+                        val dest = File(dir, "${safeId}_${stamp}.$ext")
+                        if (!tmpFile.renameTo(dest)) {
+                            tmpFile.copyTo(dest, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        check(dest.exists() && dest.length() > 0L) { "Imported photo file is empty" }
+                        return@runCatching Uri.fromFile(dest).toString()
+                    }
+                }
+
+                // Fallback for exotic formats (e.g. HEIC/AVIF/virtual content streams) on API 28+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    val decoded = decodeViaImageDecoder(
+                        context = context,
+                        file = tmpFile.takeIf { it.exists() && it.length() > 0L },
+                        uri = sourceUri,
+                    )
+                    if (decoded != null) {
+                        val dest = File(dir, "${safeId}_${stamp}.jpg")
+                        try {
+                            FileOutputStream(dest).use { out ->
+                                check(decoded.compress(Bitmap.CompressFormat.JPEG, 96, out)) {
+                                    "Failed to encode imported photo"
+                                }
+                                out.flush()
+                            }
+                        } finally {
+                            if (!decoded.isRecycled) decoded.recycle()
+                        }
+                        tmpFile.delete()
+                        check(dest.exists() && dest.length() > 0L) { "Imported photo file is empty" }
+                        return@runCatching Uri.fromFile(dest).toString()
+                    }
+                }
+
+                error("Cannot decode selected image file")
+            } catch (t: Throwable) {
+                runCatching { tmpFile.delete() }
+                throw t
             }
-            Uri.fromFile(dest).toString()
         }
 
     fun decodeOrientedBitmap(
@@ -49,21 +102,34 @@ object PhotoMediaHelper {
         uriString: String?,
         maxLongEdge: Int,
     ): Result<Bitmap> = runCatching {
-        val sampleRes = resolveSampleDrawable(uriString)
-        val rawBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-
-        if (sampleRes != null) {
-            BitmapFactory.decodeResource(context.resources, sampleRes, rawBounds)
-        } else {
-            val uri = Uri.parse(uriString!!)
-            openStream(context, uri)?.use {
-                BitmapFactory.decodeStream(it, null, rawBounds)
-            } ?: error("Unable to open image bounds stream")
+        require(!uriString.isNullOrBlank() && !uriString.startsWith("drawable://")) {
+            "No source photo selected"
         }
 
-        val srcW = rawBounds.outWidth
-        val srcH = rawBounds.outHeight
-        require(srcW > 0 && srcH > 0) { "Invalid image dimensions" }
+        val localFile = resolveLocalFile(uriString)
+        val uri = Uri.parse(uriString)
+        val rawBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+
+        val openedBounds = openStream(context, uriString)?.use {
+            BitmapFactory.decodeStream(it, null, rawBounds)
+            true
+        } ?: false
+
+        var srcW = rawBounds.outWidth
+        var srcH = rawBounds.outHeight
+
+        if (!openedBounds || srcW <= 0 || srcH <= 0) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val fallback = decodeViaImageDecoder(context, localFile, uri)
+                if (fallback != null) {
+                    return@runCatching scaleIfNeeded(fallback, maxLongEdge)
+                }
+            }
+            if (!openedBounds) {
+                error("Unable to open image bounds stream")
+            }
+            error("Invalid image dimensions")
+        }
 
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = computeInSampleSize(srcW, srcH, maxLongEdge)
@@ -71,21 +137,15 @@ object PhotoMediaHelper {
             inMutable = false
         }
 
-        val decoded = if (sampleRes != null) {
-            BitmapFactory.decodeResource(context.resources, sampleRes, decodeOpts)
+        val decoded = openStream(context, uriString)?.use {
+            BitmapFactory.decodeStream(it, null, decodeOpts)
+        } ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            decodeViaImageDecoder(context, localFile, uri)
         } else {
-            val uri = Uri.parse(uriString!!)
-            openStream(context, uri)?.use {
-                BitmapFactory.decodeStream(it, null, decodeOpts)
-            }
+            null
         } ?: error("Failed to decode bitmap")
 
-        val rotationDeg = if (sampleRes != null) {
-            0
-        } else {
-            val uri = Uri.parse(uriString!!)
-            openStream(context, uri)?.use { readExifRotation(it) } ?: 0
-        }
+        val rotationDeg = openStream(context, uriString)?.use { readExifRotation(it) } ?: 0
 
         val argb = if (decoded.config != Bitmap.Config.ARGB_8888) {
             decoded.copy(Bitmap.Config.ARGB_8888, false).also {
@@ -104,18 +164,7 @@ object PhotoMediaHelper {
             argb
         }
 
-        // Downscale gently if inSampleSize left the image far larger than maxLongEdge
-        val longest = max(oriented.width, oriented.height)
-        if (longest > maxLongEdge) {
-            val scale = maxLongEdge.toFloat() / longest.toFloat()
-            val targetW = (oriented.width * scale).roundToInt().coerceAtLeast(1)
-            val targetH = (oriented.height * scale).roundToInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(oriented, targetW, targetH, true).also {
-                if (it !== oriented) oriented.recycle()
-            }
-        } else {
-            oriented
-        }
+        scaleIfNeeded(oriented, maxLongEdge)
     }
 
     fun computeTargetDimensions(
@@ -140,18 +189,12 @@ object PhotoMediaHelper {
         context: Context,
         uriString: String?,
     ): Pair<Int, Int>? = runCatching {
-        val sampleRes = resolveSampleDrawable(uriString)
+        if (uriString.isNullOrBlank() || uriString.startsWith("drawable://")) return null
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        val rotDeg = if (sampleRes != null) {
-            BitmapFactory.decodeResource(context.resources, sampleRes, bounds)
-            0
-        } else {
-            val uri = Uri.parse(uriString ?: return null)
-            openStream(context, uri)?.use {
-                BitmapFactory.decodeStream(it, null, bounds)
-            } ?: return null
-            openStream(context, uri)?.use { readExifRotation(it) } ?: 0
-        }
+        openStream(context, uriString)?.use {
+            BitmapFactory.decodeStream(it, null, bounds)
+        } ?: return null
+        val rotDeg = openStream(context, uriString)?.use { readExifRotation(it) } ?: 0
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         if (rotDeg == 90 || rotDeg == 270) {
             bounds.outHeight to bounds.outWidth
@@ -159,6 +202,30 @@ object PhotoMediaHelper {
             bounds.outWidth to bounds.outHeight
         }
     }.getOrNull()
+
+    fun isLocalPhotoReadable(context: Context, uriString: String?): Boolean {
+        if (uriString.isNullOrBlank() || uriString.startsWith("drawable://")) return false
+        val local = resolveLocalFile(uriString)
+        if (local != null) {
+            return local.exists() && local.length() > 0L
+        }
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        return if (uri.scheme == "file") {
+            val path = uri.path ?: return false
+            File(path).let { it.exists() && it.length() > 0L }
+        } else {
+            runCatching { openInputStreamCompat(context, uri)?.use { true } }.getOrDefault(false) == true
+        }
+    }
+
+    fun resolveDisplayModel(uriString: String?): Any? {
+        if (uriString.isNullOrBlank() || uriString.startsWith("drawable://")) return null
+        val local = resolveLocalFile(uriString)
+        if (local != null) {
+            return local.takeIf { it.exists() && it.length() > 0L }
+        }
+        return uriString
+    }
 
     fun mimeTypeForFormat(format: ExportFormat): String = resolveCompressSpec(format).mimeType
 
@@ -241,17 +308,83 @@ object PhotoMediaHelper {
         }
     }
 
-    private fun resolveSampleDrawable(uriString: String?): Int? = when {
-        uriString.isNullOrBlank() -> R.drawable.img_sample_portrait
-        uriString == "drawable://portrait" -> R.drawable.img_sample_portrait
-        uriString == "drawable://landscape" -> R.drawable.img_sample_landscape
-        uriString == "drawable://anime" -> R.drawable.img_sample_anime
-        else -> null
+    private fun extensionForMime(mimeType: String?): String = when (mimeType?.lowercase()) {
+        "image/png" -> "png"
+        "image/webp" -> "webp"
+        else -> "jpg"
     }
 
-    private fun openStream(context: Context, uri: Uri): InputStream? = when (uri.scheme) {
-        "file" -> uri.path?.let { File(it).takeIf(File::exists)?.inputStream() }
-        else -> context.contentResolver.openInputStream(uri)
+    private fun resolveLocalFile(uriString: String): File? {
+        if (uriString.startsWith("/")) {
+            return File(uriString)
+        }
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        return if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            File(uri.path!!)
+        } else {
+            null
+        }
+    }
+
+    private fun openStream(context: Context, uriString: String): InputStream? {
+        val local = resolveLocalFile(uriString)
+        if (local != null) {
+            return local.takeIf { it.exists() && it.length() > 0L }?.let(::FileInputStream)
+        }
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        return openInputStreamCompat(context, uri)
+    }
+
+    private fun openInputStreamCompat(context: Context, uri: Uri): InputStream? {
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            return File(uri.path!!).takeIf { it.exists() && it.length() > 0L }?.let(::FileInputStream)
+        }
+        val resolver = context.contentResolver
+        runCatching { resolver.openInputStream(uri) }.getOrNull()?.let { return it }
+        runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }.getOrNull()?.let { return it }
+        return runCatching {
+            resolver.openTypedAssetFileDescriptor(uri, "image/*", null)?.createInputStream()
+        }.getOrNull()
+    }
+
+    private fun decodeViaImageDecoder(
+        context: Context,
+        file: File?,
+        uri: Uri,
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        return runCatching {
+            val source = if (file != null && file.exists() && file.length() > 0L) {
+                ImageDecoder.createSource(file)
+            } else {
+                ImageDecoder.createSource(context.contentResolver, uri)
+            }
+            val bmp = ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.isMutableRequired = false
+            }
+            if (bmp.config != Bitmap.Config.ARGB_8888) {
+                bmp.copy(Bitmap.Config.ARGB_8888, false).also {
+                    if (it !== bmp) bmp.recycle()
+                }
+            } else {
+                bmp
+            }
+        }.getOrNull()
+    }
+
+    private fun scaleIfNeeded(bitmap: Bitmap, maxLongEdge: Int): Bitmap {
+        val longest = max(bitmap.width, bitmap.height)
+        return if (longest > maxLongEdge) {
+            val scale = maxLongEdge.toFloat() / longest.toFloat()
+            val targetW = (bitmap.width * scale).roundToInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * scale).roundToInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
+        } else {
+            bitmap
+        }
     }
 
     private fun readExifRotation(stream: InputStream): Int = runCatching {

@@ -113,12 +113,12 @@ class ModelFileManager(
                     }
                 }
                 require(importedEntries.isNotEmpty()) {
-                    "ZIP contains no supported files (.mnn, .mtok, .onnx, .param, .bin)"
+                    "ZIP contains no supported files (.mnn, .mtok, .onnx, .param, .bin, .safetensors, .ckpt)"
                 }
             } else {
                 val safeName = sanitizeFilename(displayName)
                 require(isSupportedModelFile(safeName)) {
-                    "Unsupported file type. Use .mnn, .mtok, .onnx, .param, .bin, or .zip"
+                    "Unsupported file type. Use .mnn, .mtok, .onnx, .param, .bin, .safetensors, .ckpt, or .zip"
                 }
                 val dest = File(packDir, safeName)
                 require(dest.canonicalPath.startsWith(packCanonical + File.separator)) {
@@ -285,7 +285,9 @@ class ModelFileManager(
         private const val DEFAULT_BUFFER_BYTES = 64 * 1024
         private const val MIN_FREE_MARGIN_BYTES = 64L * 1024L * 1024L
         private const val MAX_IMPORT_BYTES = 4L * 1024L * 1024L * 1024L
-        private val SUPPORTED_EXTENSIONS = listOf(".mnn", ".mtok", ".onnx", ".param", ".bin")
+        private val SUPPORTED_EXTENSIONS = listOf(
+            ".mnn", ".mtok", ".onnx", ".param", ".bin", ".safetensors", ".ckpt"
+        )
 
         fun formatBytes(bytes: Long): String {
             if (bytes <= 0L) return "0 MB"

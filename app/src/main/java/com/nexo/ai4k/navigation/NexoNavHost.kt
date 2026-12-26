@@ -156,7 +156,7 @@ fun NexoNavHost(
                         navigateBottomTab(NexoBottomDestination.PHOTO, NexoBottomDestination.PROJECTS)
                     }
                 },
-                onPickPhotoUri = vm::importPickedPhoto,
+                onPickPhotoUri = { uri, onErr -> vm.importPickedPhoto(uri, onErr) },
                 onToggleAfter = vm::setShowingAfter,
                 onContentTypeChange = vm::setContentType,
                 onLevelChange = vm::setLevel,

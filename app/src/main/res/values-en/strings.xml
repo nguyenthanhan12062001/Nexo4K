@@ -2,7 +2,7 @@
     <string name="app_name">Nexo4K</string>
     <string name="app_subtitle">AI Photo &amp; Video Enhancer (Offline)</string>
     <string name="app_author">Nguyen Thanh An</string>
-    <string name="app_version_value">1.0.0</string>
+    <string name="app_version_value">1.0.1</string>
     <string name="app_slogan">With Nexo4K, keep your finest moments forever!</string>
     <string name="app_android_req">Android 13+</string>
 
@@ -48,8 +48,13 @@
     <string name="projects_type_video">Video</string>
     <string name="projects_file_count_photo">%1$d photos</string>
     <string name="projects_file_count_video">%1$d videos</string>
-    <string name="projects_empty_title">No projects yet</string>
-    <string name="projects_empty_desc">Tap “+ New project” to start enhancing photos or videos offline.</string>
+    <string name="projects_empty_title">Your studio is ready</string>
+    <string name="projects_empty_desc">No projects yet. Open Photo Studio or Video Studio to enhance your media completely offline.</string>
+    <string name="projects_empty_photo_cta">Enhance Photo</string>
+    <string name="projects_empty_video_cta">Enhance Video</string>
+    <string name="projects_search_empty_title">No matching projects</string>
+    <string name="projects_search_empty_desc">Try another keyword or reset the filter to view all projects.</string>
+    <string name="projects_reset_filter_cta">Show all projects</string>
     <string name="projects_loading">Loading projects…</string>
     <string name="projects_error">Could not load projects.</string>
     <string name="projects_create_dialog_title">Create new project</string>
@@ -60,7 +65,7 @@
     <string name="projects_delete_dialog_title">Delete project?</string>
     <string name="projects_delete_dialog_msg">Are you sure you want to delete “%1$s”? This cannot be undone.</string>
     <string name="projects_notifications_title">Notifications</string>
-    <string name="projects_notifications_body">Nexo4K is running in offline UI prototype mode. The C++/MNN inference engine will be connected in the next phase.</string>
+    <string name="projects_notifications_body">Nexo4K is running the offline C++20 photo &amp; video engine tuned for Snapdragon 778G, with Stable Diffusion 1.5 pack support.</string>
 
     <!-- Time Helpers -->
     <string name="time_today">Today, %1$s</string>
@@ -86,6 +91,13 @@
     <string name="photo_process_cta">Enhance photo now</string>
     <string name="photo_saved_msg">Photo project settings saved</string>
     <string name="photo_pick_media">Change photo</string>
+    <string name="photo_empty_title">Pick a photo from your library</string>
+    <string name="photo_empty_subtitle">Supports JPEG, PNG, WebP, HEIC · Live preview &amp; 4K offline processing</string>
+    <string name="photo_empty_cta">Choose photo</string>
+    <string name="photo_importing_label">Importing photo…</string>
+    <string name="photo_pick_required_msg">Please pick a photo before continuing.</string>
+    <string name="photo_import_error_msg">Failed to open selected photo: %1$s</string>
+    <string name="photo_sd15_ready_badge">Stable Diffusion 1.5 ready for Recreate detail</string>
     <string name="photo_sheet_sharpness">Sharpness</string>
     <string name="photo_sheet_denoise">Denoise</string>
     <string name="photo_sheet_denoising_strength">Recreation strength</string>
@@ -164,7 +176,7 @@
     <string name="models_general_entry">General settings</string>
     <string name="models_general_subtitle">Theme, language, performance</string>
     <string name="models_pack_sheet_title">Manage AI model packs</string>
-    <string name="models_pack_sheet_note">Import .mnn / .mtok / .onnx / .param / .bin or .zip via SAF. Verified locally with SHA-256.</string>
+    <string name="models_pack_sheet_note">Import .mnn / .safetensors / .ckpt / .mtok / .onnx / .param / .bin or .zip via SAF. Locally verified with SHA-256.</string>
     <string name="models_pack_installed">Ready</string>
     <string name="models_pack_incomplete">Incomplete</string>
     <string name="models_pack_not_installed">Not imported</string>
@@ -174,14 +186,14 @@
     <string name="models_pack_delete_title">Delete model pack?</string>
     <string name="models_pack_delete_msg">Are you sure you want to delete “%1$s” (%2$s) from this device?</string>
     <string name="models_pack_deleted_msg">Removed “%1$s”</string>
-    <string name="models_replace_msg">Pick a new .mnn / .onnx / .param file to replace a stage component.</string>
-    <string name="models_replace_real_msg">Choose a model pack below to import or replace files (.mnn, .mtok, .onnx, .param, .bin, .zip):</string>
+    <string name="models_replace_msg">Pick a new .mnn / .safetensors / .onnx / .param file to replace a stage component.</string>
+    <string name="models_replace_real_msg">Choose a model pack below to import or replace files (.mnn, .safetensors, .ckpt, .onnx, .param, .bin, .zip):</string>
     <string name="models_import_success_msg">Imported %1$d file(s) (%2$s) · SHA-256: %3$s…</string>
     <string name="models_import_error_msg">Failed to import model: %1$s</string>
     <string name="models_deleted_real_msg">Deleted all models (freed %1$s)</string>
     <string name="models_cache_cleared_real_msg">GPU Cache cleared (freed %1$s)</string>
-    <string name="models_guide_title">Recommended for Photo Studio</string>
-    <string name="models_guide_body">Start with Real-ESRGAN (lightweight, best all-rounder for landscape &amp; anime). Add CodeFormer for portraits/old photos. DreamShaper SD 1.5 is only needed for Recreate detail mode.</string>
+    <string name="models_guide_title">Models for Photo Studio</string>
+    <string name="models_guide_body">Stable Diffusion 1.5 powers Recreate detail mode (supports MNN OpenCL packs or .safetensors/.ckpt checkpoints). Real-ESRGAN handles crisp all-round upscaling, and CodeFormer restores portrait faces.</string>
     <string name="models_guide_badge">Recommended</string>
     <string name="models_guide_files_prefix">Expected: %1$s</string>
     <string name="models_open_source_action">Source</string>
@@ -189,7 +201,7 @@
     <string name="models_usecase_core_sr">All-rounder (~50 MB): everyday photos, landscape, anime</string>
     <string name="models_usecase_face_codeformer">Portraits &amp; old photos (~250 MB): restore blurry faces</string>
     <string name="models_usecase_pro_upscale">Advanced (~80 MB): fine textures, architecture, crisp detail</string>
-    <string name="models_usecase_dreamshaper_sd15">Optional heavy pack (~1.8 GB): Recreate detail (Img2Img) only</string>
+    <string name="models_usecase_dreamshaper_sd15">Primary Recreate detail model (~1.8 GB): Stable Diffusion 1.5 (.mnn / .safetensors)</string>
     <string name="models_usecase_video_rife">Video Studio (~20 MB): 30fps → 60fps frame interpolation</string>
     <string name="models_note_manual_import">Tap “Download” to fetch directly from Hugging Face in-app, or “Import” if you already have files locally.</string>
     <string name="models_download_action">Download</string>
@@ -250,17 +262,18 @@
     <string name="photo_compare_zoom_hint">Pinch to zoom (1×–4×), double-tap to reset, drag slider to compare</string>
     <string name="photo_export_dims_format">Dimensions: %1$d×%2$d → %3$d×%4$d px</string>
     <string name="photo_export_heif_webp_note">Note: Android Bitmap.compress lacks direct HEIF encoding, so files export as modern WebP (.webp).</string>
-    <string name="photo_missing_sd15_notice">Recreate detail recommends DreamShaper SD 1.5 (~1.8 GB). Currently running local C++20 filters.</string>
+    <string name="photo_missing_sd15_notice">Recreate detail uses Stable Diffusion 1.5. Tap “Models” to import your checkpoint or download SD 1.5.</string>
     <string name="photo_missing_codeformer_notice">Portrait mode recommends CodeFormer + YuNet (~250 MB). Currently using C++20 Bilateral &amp; HDR/CAS.</string>
     <string name="photo_missing_model_short_note">Optional pack missing. Tap “Models” to see recommended packs &amp; official sources.</string>
-    <string name="photo_recommend_core_sr">Recommended here: Real-ESRGAN (~50 MB) from official GitHub.</string>
+    <string name="photo_recommend_core_sr">Recommended here: Real-ESRGAN (~50 MB) from Hugging Face / GitHub.</string>
     <string name="photo_recommend_face">Recommended for portraits: CodeFormer + YuNet (~250 MB).</string>
-    <string name="photo_recommend_recreate">Recommended for Recreate: DreamShaper SD 1.5 (~1.8 GB, optional).</string>
+    <string name="photo_recommend_recreate">Recommended for Recreate detail: Stable Diffusion 1.5 (.mnn OpenCL or .safetensors).</string>
     <string name="photo_open_models_action">Models</string>
 
     <!-- Native C++ Video Studio -->
     <string name="cd_video_share">Share video</string>
     <string name="video_pick_cta">Pick a video</string>
+    <string name="video_empty_subtitle">Supports MP4, MOV, MKV · HDR sharpen, deband &amp; 60fps offline</string>
     <string name="video_importing_label">Importing video…</string>
     <string name="video_pick_required_msg">Please pick a video first.</string>
     <string name="video_import_error_msg">Failed to import video: %1$s</string>

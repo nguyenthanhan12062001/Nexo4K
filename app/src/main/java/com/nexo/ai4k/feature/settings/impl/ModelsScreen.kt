@@ -61,6 +61,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import com.nexo.ai4k.BuildConfig
 import com.nexo.ai4k.R
 import com.nexo.ai4k.core.common.Formatters
 import com.nexo.ai4k.core.data.ModelDownloadProgress
@@ -293,7 +294,7 @@ fun ModelsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
-                        text = stringResource(R.string.models_version_format, stringResource(R.string.app_version_value)),
+                        text = stringResource(R.string.models_version_format, BuildConfig.VERSION_NAME),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

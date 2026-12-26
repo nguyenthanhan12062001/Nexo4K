@@ -2,7 +2,7 @@
     <string name="app_name">Nexo4K</string>
     <string name="app_subtitle">Nâng Cấp Ảnh &amp; Video AI (Offline)</string>
     <string name="app_author">Nguyen Thanh An</string>
-    <string name="app_version_value">1.0.0</string>
+    <string name="app_version_value">1.0.1</string>
     <string name="app_slogan">Cùng Nexo4K, lưu giữ những khoảnh khắc đẹp nhất!</string>
     <string name="app_android_req">Android 13+</string>
 
@@ -48,8 +48,13 @@
     <string name="projects_type_video">Video</string>
     <string name="projects_file_count_photo">%1$d ảnh</string>
     <string name="projects_file_count_video">%1$d video</string>
-    <string name="projects_empty_title">Chưa có dự án nào</string>
-    <string name="projects_empty_desc">Nhấn “+ Tạo dự án mới” để bắt đầu nâng cấp ảnh hoặc video offline.</string>
+    <string name="projects_empty_title">Studio đang sẵn sàng</string>
+    <string name="projects_empty_desc">Chưa có dự án nào. Chọn Studio Ảnh hoặc Studio Video để bắt đầu nâng cấp hình ảnh hoàn toàn offline.</string>
+    <string name="projects_empty_photo_cta">Nâng cấp Ảnh</string>
+    <string name="projects_empty_video_cta">Nâng cấp Video</string>
+    <string name="projects_search_empty_title">Không tìm thấy dự án</string>
+    <string name="projects_search_empty_desc">Thử từ khóa khác hoặc đặt lại bộ lọc để xem tất cả dự án của bạn.</string>
+    <string name="projects_reset_filter_cta">Xem tất cả dự án</string>
     <string name="projects_loading">Đang tải dự án…</string>
     <string name="projects_error">Không thể tải danh sách dự án.</string>
     <string name="projects_create_dialog_title">Tạo dự án mới</string>
@@ -60,7 +65,7 @@
     <string name="projects_delete_dialog_title">Xóa dự án?</string>
     <string name="projects_delete_dialog_msg">Bạn chắc chắn muốn xóa “%1$s”? Thao tác này không thể hoàn tác.</string>
     <string name="projects_notifications_title">Thông báo</string>
-    <string name="projects_notifications_body">Nexo4K đang chạy ở chế độ giao diện mẫu (offline). Bộ xử lý AI C++/MNN sẽ được kết nối ở giai đoạn sau.</string>
+    <string name="projects_notifications_body">Nexo4K đang chạy bộ xử lý ảnh &amp; video C++20 offline tối ưu cho Snapdragon 778G, hỗ trợ Stable Diffusion 1.5 khi nhập gói mô hình.</string>
 
     <!-- Time Helpers -->
     <string name="time_today">Hôm nay, %1$s</string>
@@ -86,6 +91,13 @@
     <string name="photo_process_cta">Xử lý ảnh ngay</string>
     <string name="photo_saved_msg">Đã lưu cấu hình dự án ảnh</string>
     <string name="photo_pick_media">Đổi ảnh</string>
+    <string name="photo_empty_title">Chọn ảnh từ thư viện</string>
+    <string name="photo_empty_subtitle">Hỗ trợ JPEG, PNG, WebP, HEIC · Xem trước trực tiếp &amp; xử lý 4K offline</string>
+    <string name="photo_empty_cta">Chọn ảnh ngay</string>
+    <string name="photo_importing_label">Đang nhập ảnh…</string>
+    <string name="photo_pick_required_msg">Vui lòng chọn một ảnh trước khi xử lý.</string>
+    <string name="photo_import_error_msg">Không thể mở ảnh đã chọn: %1$s</string>
+    <string name="photo_sd15_ready_badge">Stable Diffusion 1.5 đã sẵn sàng cho Tái tạo chi tiết</string>
     <string name="photo_sheet_sharpness">Độ nét</string>
     <string name="photo_sheet_denoise">Khử nhiễu</string>
     <string name="photo_sheet_denoising_strength">Mức tái tạo (Denoising)</string>
@@ -164,7 +176,7 @@
     <string name="models_general_entry">Cài đặt chung</string>
     <string name="models_general_subtitle">Giao diện, ngôn ngữ, hiệu năng</string>
     <string name="models_pack_sheet_title">Quản lý gói mô hình AI</string>
-    <string name="models_pack_sheet_note">Nhập file .mnn / .mtok / .onnx / .param / .bin hoặc .zip qua SAF. Đã xác minh SHA-256 cục bộ.</string>
+    <string name="models_pack_sheet_note">Nhập file .mnn / .safetensors / .ckpt / .mtok / .onnx / .param / .bin hoặc .zip qua SAF. Đã xác minh SHA-256 cục bộ.</string>
     <string name="models_pack_installed">Sẵn sàng</string>
     <string name="models_pack_incomplete">Thiếu file</string>
     <string name="models_pack_not_installed">Chưa nhập</string>
@@ -174,14 +186,14 @@
     <string name="models_pack_delete_title">Xóa gói mô hình?</string>
     <string name="models_pack_delete_msg">Bạn chắc chắn muốn xóa “%1$s” (%2$s) khỏi máy?</string>
     <string name="models_pack_deleted_msg">Đã xóa “%1$s”</string>
-    <string name="models_replace_msg">Chọn file .mnn / .onnx / .param mới để thay thế stage thành phần.</string>
-    <string name="models_replace_real_msg">Chọn gói mô hình bên dưới để nhập hoặc thay thế file (.mnn, .mtok, .onnx, .param, .bin, .zip):</string>
+    <string name="models_replace_msg">Chọn file .mnn / .safetensors / .onnx / .param mới để thay thế stage thành phần.</string>
+    <string name="models_replace_real_msg">Chọn gói mô hình bên dưới để nhập hoặc thay thế file (.mnn, .safetensors, .ckpt, .onnx, .param, .bin, .zip):</string>
     <string name="models_import_success_msg">Đã nhập %1$d file (%2$s) · SHA-256: %3$s…</string>
     <string name="models_import_error_msg">Không thể nhập mô hình: %1$s</string>
     <string name="models_deleted_real_msg">Đã xóa toàn bộ mô hình (giải phóng %1$s)</string>
     <string name="models_cache_cleared_real_msg">Đã xóa GPU Cache (giải phóng %1$s)</string>
-    <string name="models_guide_title">Đề xuất cho Studio Ảnh</string>
-    <string name="models_guide_body">Người mới nên bắt đầu với Real-ESRGAN (nhẹ, đa năng cho phong cảnh &amp; anime). Thêm CodeFormer nếu hay phục hồi chân dung. DreamShaper SD 1.5 chỉ cần cho chế độ Tái tạo chi tiết.</string>
+    <string name="models_guide_title">Mô hình cho Studio Ảnh</string>
+    <string name="models_guide_body">Stable Diffusion 1.5 dùng cho chế độ Tái tạo chi tiết (hỗ trợ gói MNN OpenCL hoặc file .safetensors/.ckpt). Real-ESRGAN dùng cho nâng cấp nhanh, còn CodeFormer tối ưu phục hồi chân dung.</string>
     <string name="models_guide_badge">Đề xuất</string>
     <string name="models_guide_files_prefix">File cần: %1$s</string>
     <string name="models_open_source_action">Nguồn tải</string>
@@ -189,7 +201,7 @@
     <string name="models_usecase_core_sr">Đa năng, nhẹ (~50 MB): ảnh đời thường, phong cảnh, anime</string>
     <string name="models_usecase_face_codeformer">Chân dung &amp; ảnh cũ (~250 MB): phục hồi mặt mờ, giữ nét gốc</string>
     <string name="models_usecase_pro_upscale">Nâng cao (~80 MB): sắc nét chi tiết mịn, kiến trúc, texture</string>
-    <string name="models_usecase_dreamshaper_sd15">Tùy chọn nặng (~1.8 GB): chỉ dùng khi chọn Tái tạo chi tiết</string>
+    <string name="models_usecase_dreamshaper_sd15">Mô hình chính Tái tạo chi tiết (~1.8 GB): Stable Diffusion 1.5 (.mnn / .safetensors)</string>
     <string name="models_usecase_video_rife">Dành cho Studio Video (~20 MB): nội suy 30fps → 60fps</string>
     <string name="models_note_manual_import">Nhấn “Tải về” để tải trực tiếp từ Hugging Face trong app, hoặc “Nhập file” nếu bạn đã có sẵn file trên máy.</string>
     <string name="models_download_action">Tải về</string>
@@ -250,17 +262,18 @@
     <string name="photo_compare_zoom_hint">Chụm 2 ngón để phóng to (1×–4×), chạm đúp đặt lại, kéo thanh trượt để so sánh</string>
     <string name="photo_export_dims_format">Kích thước: %1$d×%2$d → %3$d×%4$d px</string>
     <string name="photo_export_heif_webp_note">Lưu ý: Android Bitmap.compress chưa hỗ trợ ghi HEIF trực tiếp nên tệp sẽ được xuất ở định dạng WebP hiện đại (.webp).</string>
-    <string name="photo_missing_sd15_notice">Chế độ Tái tạo chi tiết đề xuất gói DreamShaper SD 1.5 (~1.8 GB). Hiện đang chạy C++20 cục bộ.</string>
+    <string name="photo_missing_sd15_notice">Chế độ Tái tạo chi tiết sử dụng Stable Diffusion 1.5. Chạm “Mô hình” để nhập file hoặc tải gói SD 1.5.</string>
     <string name="photo_missing_codeformer_notice">Ảnh chân dung đề xuất gói CodeFormer + YuNet (~250 MB). Hiện đang chạy Bilateral &amp; C++20 HDR/CAS.</string>
     <string name="photo_missing_model_short_note">Chưa có gói trọng số phù hợp. Nhấn “Mô hình” để xem gói đề xuất &amp; nguồn tải.</string>
-    <string name="photo_recommend_core_sr">Gợi ý cho chế độ này: Real-ESRGAN (~50 MB) · Nguồn: GitHub chính thức.</string>
+    <string name="photo_recommend_core_sr">Gợi ý cho chế độ này: Real-ESRGAN (~50 MB) · Nguồn: Hugging Face / GitHub.</string>
     <string name="photo_recommend_face">Gợi ý cho chân dung: CodeFormer + YuNet (~250 MB) · Hiện dùng C++20 Bilateral.</string>
-    <string name="photo_recommend_recreate">Gợi ý cho Tái tạo: DreamShaper SD 1.5 (~1.8 GB) · Tùy chọn nặng.</string>
+    <string name="photo_recommend_recreate">Gợi ý cho Tái tạo chi tiết: Stable Diffusion 1.5 (.mnn OpenCL hoặc .safetensors).</string>
     <string name="photo_open_models_action">Mô hình</string>
 
     <!-- Native C++ Video Studio -->
     <string name="cd_video_share">Chia sẻ video</string>
     <string name="video_pick_cta">Chọn video từ máy</string>
+    <string name="video_empty_subtitle">Hỗ trợ MP4, MOV, MKV · Nâng nét HDR, khử sọc màu &amp; 60fps offline</string>
     <string name="video_importing_label">Đang nhập video…</string>
     <string name="video_pick_required_msg">Vui lòng chọn video trước khi tiếp tục.</string>
     <string name="video_import_error_msg">Không thể nhập video: %1$s</string>

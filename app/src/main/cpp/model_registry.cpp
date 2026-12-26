@@ -80,7 +80,7 @@ bool validateModelFileIntegrity(const fs::path& filePath, const std::string& low
         return true;
     }
 
-    if (hasAnyExt(lowerName, {".mnn", ".bin", ".onnx", ".mtok"})) {
+    if (hasAnyExt(lowerName, {".mnn", ".bin", ".onnx", ".mtok", ".ckpt"})) {
         return fileSize >= 16ULL;
     }
 
@@ -111,6 +111,7 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
 
     std::unordered_set<std::string> lowerNames;
     bool hasModelBinary = false;
+    bool hasSdCheckpointOrOnnx = false;
     bool primaryCaptured = false;
 
     for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
@@ -130,7 +131,7 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
         }
 
         const bool isModelArtifact = hasAnyExt(
-            name, {".mnn", ".bin", ".param", ".onnx", ".mtok", ".safetensors"});
+            name, {".mnn", ".bin", ".param", ".onnx", ".mtok", ".safetensors", ".ckpt"});
         if (isModelArtifact && !validateModelFileIntegrity(entry.path(), name, sz)) {
             continue;
         }
@@ -140,6 +141,9 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
         lowerNames.insert(name);
         if (isModelArtifact) {
             hasModelBinary = true;
+            if (hasAnyExt(name, {".safetensors", ".ckpt", ".onnx"})) {
+                hasSdCheckpointOrOnnx = true;
+            }
             struct stat st{};
             if (::stat(entry.path().c_str(), &st) == 0) {
                 const int64_t mSec = static_cast<int64_t>(st.st_mtim.tv_sec);
@@ -165,7 +169,7 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
         const bool hasText = lowerNames.count("text_encoder.mnn") > 0;
         const bool hasUnet = lowerNames.count("unet.mnn") > 0;
         const bool hasVae = lowerNames.count("vae_decoder.mnn") > 0;
-        stats.hasRequiredFiles = hasText && hasUnet && hasVae;
+        stats.hasRequiredFiles = (hasText && hasUnet && hasVae) || hasSdCheckpointOrOnnx;
     } else if (packId == "core_sr") {
         const bool hasX4Param = lowerNames.count("realesrgan-x4plus.param") > 0 &&
                                 lowerNames.count("realesrgan-x4plus.bin") > 0;

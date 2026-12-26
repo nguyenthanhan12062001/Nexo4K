@@ -4,6 +4,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,23 +20,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Landscape
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,46 +61,51 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.nexo.ai4k.R
 import com.nexo.ai4k.core.designsystem.components.GradientButton
 import com.nexo.ai4k.core.designsystem.components.NexoBottomBar
 import com.nexo.ai4k.core.designsystem.components.NexoBottomDestination
 import com.nexo.ai4k.core.designsystem.components.NexoTopBar
-import com.nexo.ai4k.core.designsystem.components.rememberBottomBarScrollState
 import com.nexo.ai4k.core.designsystem.components.SelectableIconTile
-import com.nexo.ai4k.core.designsystem.components.SelectableImageTile
 import com.nexo.ai4k.core.designsystem.components.SelectablePill
 import com.nexo.ai4k.core.designsystem.components.SettingRow
+import com.nexo.ai4k.core.designsystem.components.rememberBottomBarScrollState
 import com.nexo.ai4k.core.designsystem.theme.Nexo4KTheme
 import com.nexo.ai4k.core.designsystem.theme.NexoTheme
 import com.nexo.ai4k.core.model.ContentType
 import com.nexo.ai4k.core.model.EnhancementLevel
 import com.nexo.ai4k.feature.photo.api.PhotoSheet
 import com.nexo.ai4k.feature.photo.api.PhotoStudioUiState
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @Composable
 fun PhotoStudioScreen(
     uiState: PhotoStudioUiState,
     onBackClick: () -> Unit,
-    onPickPhotoUri: (Uri) -> Unit,
+    onPickPhotoUri: (Uri, (String) -> Unit) -> Unit,
     onToggleAfter: (Boolean) -> Unit,
     onContentTypeChange: (ContentType) -> Unit,
     onLevelChange: (EnhancementLevel) -> Unit,
@@ -112,28 +125,37 @@ fun PhotoStudioScreen(
     val exportingMsg = stringResource(R.string.photo_exporting_msg)
     val exportedMsg = stringResource(R.string.photo_exported_msg)
     val exportErrorPrefix = stringResource(R.string.photo_export_error_msg, "")
+    val pickRequiredMsg = stringResource(R.string.photo_pick_required_msg)
+    val importErrFmt = stringResource(R.string.photo_import_error_msg)
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         if (uri != null) {
-            onPickPhotoUri(uri)
+            onPickPhotoUri(uri) { err ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(importErrFmt.format(err))
+                }
+            }
         }
     }
 
-    val previewModel: Any = if (uiState.showingAfter) {
+    val openPicker = {
+        photoPicker.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+        )
+    }
+
+    val previewBitmap = if (uiState.showingAfter) {
         uiState.previewEnhanced?.takeIf { !it.isRecycled }
-            ?: uiState.resultUri?.let { resolvePhotoModel(it) }
             ?: uiState.previewOriginal?.takeIf { !it.isRecycled }
-            ?: resolvePhotoModel(uiState.photoUri)
     } else {
         uiState.previewOriginal?.takeIf { !it.isRecycled }
-            ?: resolvePhotoModel(uiState.photoUri)
     }
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_sample_portrait)
+    val previewUriModel: Any? = if (uiState.showingAfter) {
+        uiState.resultUri?.let { resolvePhotoModel(it) } ?: resolvePhotoModel(uiState.photoUri)
     } else {
-        null
+        resolvePhotoModel(uiState.photoUri)
     }
     val scrollState = rememberScrollState()
     val bottomBarScroll = rememberBottomBarScrollState(scrollState)
@@ -159,7 +181,7 @@ fun PhotoStudioScreen(
                 onBackClick = onBackClick,
                 actions = {
                     IconButton(
-                        enabled = !uiState.isSharing && !uiState.isExporting,
+                        enabled = uiState.hasPhoto && !uiState.isSharing && !uiState.isExporting,
                         onClick = onShareClick,
                         modifier = Modifier.testTag("photo_share_action"),
                     ) {
@@ -173,23 +195,31 @@ fun PhotoStudioScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = stringResource(R.string.cd_share),
-                                tint = MaterialTheme.colorScheme.onBackground,
+                                tint = if (uiState.hasPhoto) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
                                 modifier = Modifier.size(21.dp),
                             )
                         }
                     }
                     IconButton(
-                        enabled = !uiState.isExporting && !uiState.isSharing,
+                        enabled = uiState.hasPhoto && !uiState.isExporting && !uiState.isSharing,
                         onClick = {
-                            scope.launch { snackbarHostState.showSnackbar(exportingMsg) }
-                            onSaveClick { result ->
-                                scope.launch {
-                                    result.onSuccess {
-                                        snackbarHostState.showSnackbar(exportedMsg)
-                                    }.onFailure { err ->
-                                        snackbarHostState.showSnackbar(
-                                            exportErrorPrefix + (err.message ?: ""),
-                                        )
+                            if (!uiState.hasPhoto) {
+                                scope.launch { snackbarHostState.showSnackbar(pickRequiredMsg) }
+                            } else {
+                                scope.launch { snackbarHostState.showSnackbar(exportingMsg) }
+                                onSaveClick { result ->
+                                    scope.launch {
+                                        result.onSuccess {
+                                            snackbarHostState.showSnackbar(exportedMsg)
+                                        }.onFailure { err ->
+                                            snackbarHostState.showSnackbar(
+                                                exportErrorPrefix + (err.message ?: ""),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -206,7 +236,11 @@ fun PhotoStudioScreen(
                             Icon(
                                 imageVector = Icons.Rounded.SaveAlt,
                                 contentDescription = stringResource(R.string.cd_save),
-                                tint = MaterialTheme.colorScheme.onBackground,
+                                tint = if (uiState.hasPhoto) {
+                                    MaterialTheme.colorScheme.onBackground
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                },
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -228,74 +262,129 @@ fun PhotoStudioScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-            // Preview card with Trước / Sau buttons matching Screen 2 mockup
+            // Preview card with empty state or live Trước / Sau preview
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(4f / 2.75f)
+                    .aspectRatio(4f / 3f)
                     .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0A0A14))
                     .border(1.dp, NexoTheme.extended.outlineSubtle, RoundedCornerShape(14.dp))
-                    .clickable {
-                        photoPicker.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                        )
-                    },
+                    .clickable(onClick = openPicker)
+                    .testTag("photo_preview_card"),
             ) {
-                AsyncImage(
-                    model = previewModel,
-                    contentDescription = stringResource(R.string.cd_photo_preview),
-                    placeholder = previewPainter,
-                    error = painterResource(R.drawable.img_sample_portrait),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                if (uiState.isRenderingPreview) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.dp,
+                if (!uiState.hasPhoto) {
+                    PhotoStudioEmptyCard(
+                        isImporting = uiState.isImporting,
+                        onPickClick = openPicker,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    when {
+                        previewBitmap != null -> {
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
+                                contentDescription = stringResource(R.string.cd_photo_preview),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        previewUriModel != null -> {
+                            AsyncImage(
+                                model = previewUriModel,
+                                contentDescription = stringResource(R.string.cd_photo_preview),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+
+                    if (uiState.isImporting || uiState.isRenderingPreview) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(10.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xAA0B0B1E))
+                                .padding(6.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    if (uiState.hasResult && uiState.showingAfter) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xAA0B0B1E))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.photo_result_ready),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = NexoTheme.extended.success,
+                            )
+                        }
+                    }
+
+                    // Change photo pill matching Video Studio
+                    Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(10.dp)
-                            .size(18.dp),
-                    )
-                }
-                if (uiState.resultUri != null && uiState.showingAfter) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
+                            .padding(
+                                top = 8.dp,
+                                end = if (uiState.isImporting || uiState.isRenderingPreview) 44.dp else 8.dp,
+                            )
+                            .heightIn(min = 34.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xAA0B0B1E))
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .clickable(onClick = openPicker)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .testTag("photo_change_button"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = stringResource(R.string.photo_pick_media),
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp),
+                        )
                         Text(
-                            text = stringResource(R.string.photo_result_ready),
+                            text = stringResource(R.string.photo_pick_media),
                             style = MaterialTheme.typography.labelSmall,
-                            color = NexoTheme.extended.success,
+                            color = Color.White,
                         )
                     }
+
+                    BeforeAfterOverlayPill(
+                        label = stringResource(R.string.photo_before),
+                        selected = !uiState.showingAfter,
+                        onClick = { onToggleAfter(false) },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .testTag("photo_before_pill"),
+                    )
+                    BeforeAfterOverlayPill(
+                        label = stringResource(R.string.photo_after),
+                        selected = uiState.showingAfter,
+                        onClick = { onToggleAfter(true) },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .testTag("photo_after_pill"),
+                    )
                 }
-                BeforeAfterOverlayPill(
-                    label = stringResource(R.string.photo_before),
-                    selected = !uiState.showingAfter,
-                    onClick = { onToggleAfter(false) },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .testTag("photo_before_pill"),
-                )
-                BeforeAfterOverlayPill(
-                    label = stringResource(R.string.photo_after),
-                    selected = uiState.showingAfter,
-                    onClick = { onToggleAfter(true) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .testTag("photo_after_pill"),
-                )
             }
 
-            // Content Type row (4 tiles)
+            // Content Type row (4 icon tiles - zero sample images)
             Text(
                 text = stringResource(R.string.photo_content_type),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -314,27 +403,27 @@ fun PhotoStudioScreen(
                         .weight(1f)
                         .testTag("content_auto"),
                 )
-                SelectableImageTile(
+                SelectableIconTile(
                     label = stringResource(R.string.photo_content_landscape),
-                    imageResId = R.drawable.img_sample_landscape,
+                    icon = Icons.Rounded.Landscape,
                     selected = uiState.contentType == ContentType.LANDSCAPE,
                     onClick = { onContentTypeChange(ContentType.LANDSCAPE) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("content_landscape"),
                 )
-                SelectableImageTile(
+                SelectableIconTile(
                     label = stringResource(R.string.photo_content_portrait),
-                    imageResId = R.drawable.img_sample_portrait,
+                    icon = Icons.Rounded.Face,
                     selected = uiState.contentType == ContentType.PORTRAIT,
                     onClick = { onContentTypeChange(ContentType.PORTRAIT) },
                     modifier = Modifier
                         .weight(1f)
                         .testTag("content_portrait"),
                 )
-                SelectableImageTile(
+                SelectableIconTile(
                     label = stringResource(R.string.photo_content_anime),
-                    imageResId = R.drawable.img_sample_anime,
+                    icon = Icons.Rounded.Brush,
                     selected = uiState.contentType == ContentType.ANIME,
                     onClick = { onContentTypeChange(ContentType.ANIME) },
                     modifier = Modifier
@@ -380,10 +469,36 @@ fun PhotoStudioScreen(
                 )
             }
 
-            // Honest inline notice when optional AI neural packs aren't imported yet
+            // Stable Diffusion 1.5 ready badge or helpful notice when optional AI neural packs aren't imported yet
             val needsSd15 = uiState.level == EnhancementLevel.RECREATE && !hasSd15Model
+            val sd15Ready = uiState.level == EnhancementLevel.RECREATE && hasSd15Model
             val needsCodeFormer = uiState.contentType == ContentType.PORTRAIT && !hasCodeFormerModel
-            if (needsSd15 || needsCodeFormer) {
+            if (sd15Ready) {
+                val readyShape = RoundedCornerShape(12.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(readyShape)
+                        .background(NexoTheme.extended.success.copy(alpha = 0.12f))
+                        .border(1.dp, NexoTheme.extended.success.copy(alpha = 0.45f), readyShape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("photo_sd15_ready_banner"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = NexoTheme.extended.success,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.photo_sd15_ready_badge),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = NexoTheme.extended.success,
+                    )
+                }
+            } else if (needsSd15 || needsCodeFormer) {
                 val noticeShape = RoundedCornerShape(12.dp)
                 val noticeText = if (needsSd15) {
                     stringResource(R.string.photo_missing_sd15_notice)
@@ -484,7 +599,14 @@ fun PhotoStudioScreen(
                         GradientButton(
                             text = stringResource(R.string.photo_process_cta),
                             leadingIcon = Icons.Rounded.AutoAwesome,
-                            onClick = onProcessClick,
+                            onClick = {
+                                if (!uiState.hasPhoto) {
+                                    scope.launch { snackbarHostState.showSnackbar(pickRequiredMsg) }
+                                    openPicker()
+                                } else {
+                                    onProcessClick()
+                                }
+                            },
                             modifier = Modifier.testTag("photo_process_button"),
                         )
                     }
@@ -559,6 +681,125 @@ private fun BeforeAfterOverlayPill(
     }
 }
 
+@Composable
+private fun PhotoStudioEmptyCard(
+    isImporting: Boolean,
+    onPickClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val start = NexoTheme.extended.primaryStart
+    val end = NexoTheme.extended.primaryEnd
+    Box(
+        modifier = modifier
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color(0xFF0E1022),
+                        Color(0xFF151733),
+                        Color(0xFF0B0D1B),
+                    ),
+                ),
+            )
+            .padding(14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(start.copy(alpha = 0.24f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.36f),
+                    radius = size.minDimension * 0.58f,
+                ),
+                center = Offset(size.width * 0.5f, size.height * 0.36f),
+                radius = size.minDimension * 0.58f,
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(end.copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.8f, size.height * 0.78f),
+                    radius = size.minDimension * 0.4f,
+                ),
+                center = Offset(size.width * 0.8f, size.height * 0.78f),
+                radius = size.minDimension * 0.4f,
+            )
+            drawRoundRect(
+                color = start.copy(alpha = 0.45f),
+                cornerRadius = CornerRadius(12.dp.toPx()),
+                style = Stroke(
+                    width = 1.2.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f),
+                ),
+            )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 16.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(NexoTheme.extended.primaryGradient)
+                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        color = Color.White,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(24.dp),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.AddPhotoAlternate,
+                        contentDescription = stringResource(R.string.photo_empty_cta),
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(
+                    if (isImporting) R.string.photo_importing_label else R.string.photo_empty_title,
+                ),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(R.string.photo_empty_subtitle),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center,
+            )
+
+            if (!isImporting) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Box(
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.12f))
+                        .border(1.dp, start.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                        .clickable(onClick = onPickClick)
+                        .padding(horizontal = 18.dp, vertical = 10.dp)
+                        .testTag("photo_pick_empty_cta"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.photo_empty_cta),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Preview(showBackground = true, widthDp = 360, heightDp = 780)
 @Composable
 private fun PhotoStudioScreenPreview() {
@@ -566,7 +807,7 @@ private fun PhotoStudioScreenPreview() {
         PhotoStudioScreen(
             uiState = PhotoStudioUiState(),
             onBackClick = {},
-            onPickPhotoUri = {},
+            onPickPhotoUri = { _, _ -> },
             onToggleAfter = {},
             onContentTypeChange = {},
             onLevelChange = {},

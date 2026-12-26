@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nexo.ai4k.BuildConfig
 import com.nexo.ai4k.R
 import com.nexo.ai4k.core.designsystem.components.NexoLogoImage
 import com.nexo.ai4k.core.designsystem.components.NexoTopBar
@@ -136,7 +137,7 @@ fun AboutScreen(
                 AboutInfoRow(
                     icon = Icons.Rounded.Info,
                     label = stringResource(R.string.about_version_label),
-                    value = stringResource(R.string.app_version_value),
+                    value = BuildConfig.VERSION_NAME,
                 )
                 AboutInfoRow(
                     icon = Icons.Rounded.PhoneAndroid,

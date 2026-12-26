@@ -99,8 +99,14 @@ def test_real_project_workflows() -> None:
 
 
 def test_real_release_tools() -> None:
+    version_data = json.loads((REPO_ROOT / "version.json").read_text(encoding="utf-8"))
+    stable = version_data["channels"]["stable"]
+    stable_name = stable["latestVersionName"]
+    stable_code = stable["latestVersionCode"]
+    stable_tag = f"v{stable_name}"
+
     p_ok = run(
-        [sys.executable, str(REL_CLI), "--repo", str(REPO_ROOT), "verify-readiness", "--channel", "stable", "--expected-tag", "v1.0.0"],
+        [sys.executable, str(REL_CLI), "--repo", str(REPO_ROOT), "verify-readiness", "--channel", "stable", "--expected-tag", stable_tag],
         REPO_ROOT,
     )
     assert p_ok.returncode == 0, p_ok.stderr
@@ -120,7 +126,7 @@ def test_real_release_tools() -> None:
         )
         assert p_notes.returncode == 0, p_notes.stderr
         txt = notes.read_text(encoding="utf-8")
-        assert "Nexo4K 1.0.0 (code 1) — STABLE" in txt
+        assert f"Nexo4K {stable_name} (code {stable_code}) — STABLE" in txt
         assert "BETA" not in txt.upper() or "wf-v" in txt
 
         prov = tmp / "prov.json"
@@ -147,7 +153,8 @@ def test_real_release_tools() -> None:
         assert p_prov.returncode == 0, p_prov.stderr
         pdata = json.loads(prov.read_text(encoding="utf-8"))
         assert pdata["workflow"]["workflowMilestoneTag"] == "wf-v1.0.0"
-        assert pdata["app"]["versionName"] == "1.0.0"
+        assert pdata["app"]["versionName"] == stable_name
+        assert pdata["app"]["versionCode"] == stable_code
         assert len(pdata["externalActions"]) >= 5
         assert len(pdata["artifacts"]) == 1
 
@@ -284,6 +291,51 @@ def test_app_version_scenarios_gradle() -> None:
         tmp = Path(td)
         init_repo(tmp)
         copy_ci_files(tmp)
+        (tmp / "version.json").write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "appId": "com.nexo.ai4k",
+                    "tagPrefix": {"stable": "v", "beta": "v"},
+                    "channels": {
+                        "stable": {
+                            "latestVersionName": "1.0.0",
+                            "latestVersionCode": 1,
+                            "minSupportedVersionCode": 1,
+                            "status": "active",
+                            "updatePolicy": "optional",
+                        },
+                        "beta": {
+                            "latestVersionName": None,
+                            "latestVersionCode": None,
+                            "minSupportedVersionCode": 1,
+                            "status": "empty",
+                            "updatePolicy": "optional",
+                        },
+                    },
+                    "releases": [
+                        {
+                            "versionName": "1.0.0",
+                            "versionCode": 1,
+                            "channel": "stable",
+                            "tag": "v1.0.0",
+                            "status": "draft",
+                            "commit": None,
+                            "releaseDate": "2026-12-26",
+                            "minSupportedVersionCode": 1,
+                            "updateRequired": False,
+                            "releaseNotes": {
+                                "vi": ["Bản khởi tạo 1.0.0."],
+                                "en": ["Initial 1.0.0 release."],
+                            },
+                        }
+                    ],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         git(tmp, "add", ".")
         git(tmp, "commit", "-m", "initial v1.0.0 draft")
 
@@ -389,12 +441,45 @@ def test_app_version_scenarios_gradle() -> None:
         p_shallow = run_gradle_validate_on_repo(shallow, "stable")
         assert p_shallow.returncode != 0 and "shallow" in (p_shallow.stdout + p_shallow.stderr).lower(), p_shallow.stdout + p_shallow.stderr
 
-    print("[PASS] Gradle validateAppVersion: valid bump, Beta/Stable isolation, changelog amend, dup code, identity mutate, regression, dup tag, shallow clone")
+        # 8. Reject double-digit minor/patch (e.g. 1.0.10 or 1.10.0) under 0..9 rollover rules
+        bad4 = json.loads(json.dumps(good_data))
+        bad4["channels"]["stable"]["latestVersionName"] = "1.0.10"
+        bad4["channels"]["stable"]["latestVersionCode"] = 99
+        bad4["releases"].append({
+            "versionName": "1.0.10",
+            "versionCode": 99,
+            "channel": "stable",
+            "tag": "v1.0.10",
+            "status": "draft",
+            "commit": None,
+            "releaseDate": "2026-12-28",
+            "minSupportedVersionCode": 1,
+            "updateRequired": False,
+            "releaseNotes": {"vi": ["Invalid double digit."], "en": ["Invalid double digit."]},
+        })
+        vf.write_text(json.dumps(bad4, indent=2) + "\n", encoding="utf-8")
+        p_digit = run_gradle_validate_on_repo(tmp, "stable")
+        assert p_digit.returncode != 0 and "0..9" in (p_digit.stdout + p_digit.stderr)
+
+    print("[PASS] Gradle validateAppVersion: valid bump, Beta/Stable isolation, changelog amend, dup code, identity mutate, regression, dup tag, shallow clone, 0..9 digit cap")
+
+
+def test_version_rollover_rules() -> None:
+    sys.path.insert(0, str(REPO_ROOT / "scripts" / "ci"))
+    import release_tools  # type: ignore
+
+    assert release_tools.compute_next_version("1.0.0", "patch") == "1.0.1"
+    assert release_tools.compute_next_version("1.0.9", "patch") == "1.1.0"
+    assert release_tools.compute_next_version("1.9.9", "patch") == "2.0.0"
+    assert release_tools.compute_next_version("1.0.1", "major") == "1.1.0"
+    assert release_tools.compute_next_version("1.9.0", "major") == "2.0.0"
+    print("[PASS] version rollover math: patch 1.0.x, carryover 1.0.9->1.1.0, major 1.9.0->2.0.0")
 
 
 def main() -> int:
     test_real_project_workflows()
     test_real_release_tools()
+    test_version_rollover_rules()
     test_workflow_negative_cases()
     test_workflow_diff_and_independent_rollback()
     test_app_version_scenarios_gradle()

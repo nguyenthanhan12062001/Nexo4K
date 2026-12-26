@@ -141,6 +141,107 @@ def cmd_verify_readiness(args: argparse.Namespace) -> int:
     return 0
 
 
+BASE_VERSION_RE = re.compile(r"^([0-9]+)\.([0-9])\.([0-9])(?:-beta\.([1-9][0-9]*))?$")
+
+
+def compute_next_version(current_version: str, bump_kind: str) -> str:
+    """
+    Computes the next Nexo4K version using strict single-digit (0..9) minor/patch rules:
+      - patch (sửa lỗi nhỏ 1.0.x): increments Z; if Z > 9, sets Z=0 and increments Y; if Y > 9, sets Y=0 and increments X.
+      - major (nâng phiên bản lớn 1.x.0): increments Y and resets Z=0; if Y > 9, sets Y=0 and increments X (e.g. 1.9.0 -> 2.0.0).
+    """
+    m = BASE_VERSION_RE.match(current_version.strip())
+    if not m:
+        raise ValueError(
+            f"Invalid version '{current_version}'. Expected X.Y.Z with Y and Z in 0..9."
+        )
+    x, y, z = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if bump_kind == "patch":
+        z += 1
+        if z > 9:
+            z = 0
+            y += 1
+            if y > 9:
+                y = 0
+                x += 1
+    elif bump_kind == "major":
+        y += 1
+        z = 0
+        if y > 9:
+            y = 0
+            x += 1
+    else:
+        raise ValueError(f"Unsupported bump kind '{bump_kind}'. Use 'patch' or 'major'.")
+    return f"{x}.{y}.{z}"
+
+
+def cmd_bump(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    version_path = repo / "version.json"
+    data = json.loads(version_path.read_text(encoding="utf-8"))
+    ch = args.channel
+    releases = data.get("releases", [])
+    max_code = max((int(r["versionCode"]) for r in releases), default=0)
+    next_code = max_code + 1
+
+    stable_latest = data["channels"]["stable"].get("latestVersionName") or "1.0.0"
+    beta_latest = data["channels"]["beta"].get("latestVersionName")
+
+    if ch == "stable":
+        next_name = compute_next_version(stable_latest, args.kind)
+    else:
+        if args.kind == "beta" and beta_latest:
+            m = BASE_VERSION_RE.match(beta_latest)
+            if not m or not m.group(4):
+                raise ValueError(f"Invalid beta version '{beta_latest}'")
+            next_name = f"{m.group(1)}.{m.group(2)}.{m.group(3)}-beta.{int(m.group(4)) + 1}"
+        else:
+            kind = "patch" if args.kind == "beta" else args.kind
+            base_target = compute_next_version(stable_latest, kind)
+            next_name = f"{base_target}-beta.1"
+
+    today = dt.date.today().isoformat()
+    min_supported = int(data["channels"][ch].get("minSupportedVersionCode", 1))
+    vi_notes = args.note_vi or [f"Cập nhật phiên bản {next_name}."]
+    en_notes = args.note_en or [f"Release {next_name} update."]
+
+    new_entry = {
+        "versionName": next_name,
+        "versionCode": next_code,
+        "channel": ch,
+        "tag": f"v{next_name}",
+        "status": "draft",
+        "commit": None,
+        "releaseDate": today,
+        "minSupportedVersionCode": min_supported,
+        "updateRequired": False,
+        "releaseNotes": {"vi": vi_notes, "en": en_notes},
+    }
+
+    if args.apply:
+        data["channels"][ch]["latestVersionName"] = next_name
+        data["channels"][ch]["latestVersionCode"] = next_code
+        data["channels"][ch]["status"] = "active"
+        data["releases"].append(new_entry)
+        version_path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    print(
+        json.dumps(
+            {
+                "applied": bool(args.apply),
+                "channel": ch,
+                "kind": args.kind,
+                "nextVersionName": next_name,
+                "nextVersionCode": next_code,
+                "nextTag": f"v{next_name}",
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+    )
+    return 0
+
+
 def cmd_changelog_entry(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     version_data = json.loads((repo / "version.json").read_text(encoding="utf-8"))
@@ -299,6 +400,14 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--out", required=True)
     pr.add_argument("--write-summary", action="store_true")
     pr.set_defaults(func=cmd_provenance)
+
+    bp = sub.add_parser("bump", help="Compute or apply next version using 0..9 rollover rules (patch 1.0.x, major 1.x.0)")
+    bp.add_argument("--channel", choices=["stable", "beta"], default="stable")
+    bp.add_argument("--kind", choices=["patch", "major", "beta"], required=True)
+    bp.add_argument("--note-vi", action="append", default=[])
+    bp.add_argument("--note-en", action="append", default=[])
+    bp.add_argument("--apply", action="store_true")
+    bp.set_defaults(func=cmd_bump)
 
     return p
 

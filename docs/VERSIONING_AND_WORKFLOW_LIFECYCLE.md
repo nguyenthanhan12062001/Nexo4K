@@ -42,7 +42,14 @@ Mọi Action bên ngoài đều được **ghim bằng commit SHA 40 ký tự đ
 
 ## 3. Quy trình vận hành thường ngày
 
-### A. Phát hành bản Stable mới
+### A. Quy ước tăng số phiên bản & Phát hành bản Stable mới
+- **Quy tắc số phiên bản `X.Y.Z`** (mỗi chữ số `Y`, `Z` tối đa là `9`, vượt `9` tự động nhớ sang chữ số đứng trước):
+  - **Sửa lỗi nhỏ (`patch`):** tăng `1.0.x` (ví dụ `1.0.0 → 1.0.1`, `1.0.9 → 1.1.0`, `1.9.9 → 2.0.0`).
+  - **Nâng phiên bản lớn (`major`):** tăng `1.x.0` (ví dụ `1.0.1 → 1.1.0`, `1.9.0 → 2.0.0`).
+- Dùng lệnh tự động tính/cập nhật `version.json` theo đúng quy tắc và tăng đơn điệu `versionCode`:
+  ```bash
+  python3 scripts/ci/release_tools.py bump --channel stable --kind patch --note-vi "..." --note-en "..." --apply
+  ```
 1. Tăng `versionCode` đơn điệu (chưa từng dùng), cập nhật `versionName` (`X.Y.Z`), `tag` (`vX.Y.Z`), `status: "draft"`, `releaseNotes.vi/en`, và con trỏ `channels.stable` trong `version.json`.
 2. Nếu phiên bản trước đã phát hành, đổi trạng thái bản cũ thành `status: "released"` và ghi đúng `commit` của tag đó.
 3. Chạy kiểm tra cục bộ:

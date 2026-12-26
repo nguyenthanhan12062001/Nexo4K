@@ -93,8 +93,8 @@ class ProjectsViewModel(
                 name = defaultName,
                 type = type,
                 createdAt = System.currentTimeMillis(),
-                fileCount = 1,
-                thumbnailUri = if (type == MediaType.PHOTO) "drawable://portrait" else "drawable://landscape",
+                fileCount = 0,
+                thumbnailUri = null,
             )
             projectRepository.saveProject(newProject)
             onCreated(newProject)
