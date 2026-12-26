@@ -1,13 +1,27 @@
 # Changelog — Nexo4K
 
-> Tự động sinh bởi `./gradlew generateChangelog` từ `version.json` và lịch sử Git (`2026-12-26T13:09:05.847691720Z`).
+> Tự động sinh bởi `./gradlew generateChangelog` từ `version.json` và lịch sử Git (`2026-12-26T15:35:10.761674483Z`).
 > Stable và Beta được tách biệt hoàn toàn.
 
 ---
 
 # Kênh Stable
 
-## 1.0.0 (code 1) — STABLE [draft]
+## 1.0.1 (code 2) — STABLE [draft]
+- **Ngày phát hành:** 2026-12-26 · **Tag:** `v1.0.1` · **Commit:** `untagged` · **Min supported code:** 1
+
+### Tiếng Việt
+- Sửa lỗi không hiển thị ảnh xem trước và lỗi Unable to open image bounds stream khi chọn ảnh từ thư viện.
+- Xóa bỏ toàn bộ ảnh mẫu và dữ liệu demo; bổ sung trạng thái trống (Empty State) Material 3 cho Dự án, Photo Studio và Video Studio.
+- Ưu tiên đề xuất Stable Diffusion 1.5 cho Photo Studio và hỗ trợ nhận diện checkpoint .safetensors, .ckpt, .onnx cùng bộ .mnn.
+
+### English
+- Fixed picked photo preview not updating and resolved 'Unable to open image bounds stream' via hardened URI/ImageDecoder import.
+- Removed all sample images and demo seed projects, adding Material 3 empty states for Projects, Photo Studio, and Video Studio.
+- Prioritized Stable Diffusion 1.5 for Photo Studio with support for .safetensors, .ckpt, and .onnx checkpoints alongside .mnn packs.
+
+
+## 1.0.0 (code 1) — STABLE [released]
 - **Ngày phát hành:** 2026-12-26 · **Tag:** `v1.0.0` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt

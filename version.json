@@ -27,7 +27,7 @@
       "versionCode": 1,
       "channel": "stable",
       "tag": "v1.0.0",
-      "status": "draft",
+      "status": "released",
       "commit": null,
       "releaseDate": "2026-12-26",
       "minSupportedVersionCode": 1,

@@ -219,6 +219,17 @@ def cmd_bump(args: argparse.Namespace) -> int:
     }
 
     if args.apply:
+        code, inside = run_git(repo, "rev-parse", "--is-inside-work-tree")
+        if code == 0 and inside == "true":
+            for rel in releases:
+                if rel.get("status") == "draft":
+                    rtag = rel.get("tag")
+                    if rtag:
+                        rc, rsha = run_git(repo, "rev-list", "-n", "1", rtag)
+                        if rc == 0 and rsha:
+                            rel["status"] = "released"
+                            if not rel.get("commit"):
+                                rel["commit"] = rsha.splitlines()[0].strip()
         data["channels"][ch]["latestVersionName"] = next_name
         data["channels"][ch]["latestVersionCode"] = next_code
         data["channels"][ch]["status"] = "active"
