@@ -2,7 +2,21 @@
 
 > Chỉ chứa các bản phát hành kênh **Stable**. Nguồn: `version.json` + Git tags.
 
-## 1.0.2 (code 3) — STABLE [draft]
+## 1.1.0 (code 4) — STABLE [draft]
+- **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.0` · **Commit:** `untagged` · **Min supported code:** 1
+
+### Tiếng Việt
+- Ra mắt màn hình Tạo ảnh AI hoàn toàn offline (Txt2Img → 4K Studio) qua stable-diffusion.cpp với tab điều hướng thứ 5.
+- Hỗ trợ gợi ý prompt tự động, 5 phong cách, 4 tỷ lệ khung hình, chế độ Nhanh LCM-LoRA (4–8 bước) và Chất lượng cao (DPM++ 2M).
+- Tích hợp VAE rời (ft-mse-840000), Hi-Res Fix 1.5×, giải phóng VRAM/RAM tự động trước khi nâng cấp 2K/4K (Real-ESRGAN + CodeFormer ONNX) và lưu lịch sử tạo ảnh vào Room v4.
+
+### English
+- Launched dedicated offline Create AI (Txt2Img → 4K Studio) screen powered by stable-diffusion.cpp with a 5th bottom navigation tab.
+- Added auto-enhanced prompts, 5 style presets, 4 aspect ratios, Fast LCM-LoRA mode (4–8 steps), and High Quality mode (DPM++ 2M).
+- Added external VAE (ft-mse-840000), Hi-Res Fix 1.5×, low-RAM context handoff before 2K/4K Real-ESRGAN + CodeFormer ONNX post-processing, and Room v4 creation history.
+
+
+## 1.0.2 (code 3) — STABLE [released]
 - **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.0.2` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt

@@ -40,10 +40,12 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
@@ -70,6 +72,7 @@ import com.nexo.ai4k.core.designsystem.theme.NexoTheme
 
 enum class NexoBottomDestination {
     PROJECTS,
+    CREATE,
     PHOTO,
     VIDEO,
     SETTINGS,
@@ -240,6 +243,17 @@ fun NexoBottomBar(
                 modifier = Modifier
                     .weight(1f)
                     .testTag("bottom_nav_projects"),
+            )
+            BottomBarItem(
+                label = stringResource(R.string.nav_create),
+                selectedIcon = Icons.Rounded.Brush,
+                unselectedIcon = Icons.Outlined.Brush,
+                selected = selected == NexoBottomDestination.CREATE,
+                enabled = interactive,
+                onClick = { onSelect(NexoBottomDestination.CREATE) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("bottom_nav_create"),
             )
             BottomBarItem(
                 label = stringResource(R.string.nav_photo),

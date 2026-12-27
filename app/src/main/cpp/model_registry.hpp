@@ -46,6 +46,18 @@ std::string findSdControlNetTilePath(const std::string& modelsRootDir, const std
 std::string findSdTaesdPath(const std::string& modelsRootDir, const std::string& packId);
 
 /**
+ * Returns optional Custom VAE path (e.g. `vae-ft-mse-840000-ema-pruned.safetensors`)
+ * inside `<modelsRootDir>/sd15_vae/` or `<modelsRootDir>/<packId>/`.
+ */
+std::string findSdVaePath(const std::string& modelsRootDir, const std::string& packId);
+
+/**
+ * Returns optional LCM-LoRA path inside `<modelsRootDir>/sd15_lcm_lora/`
+ * or `<modelsRootDir>/<packId>/` for 4-6 step fast diffusion.
+ */
+std::string findSdLcmLoraPath(const std::string& modelsRootDir, const std::string& packId);
+
+/**
  * Returns NCNN Real-ESRGAN (.param + .bin) model paths inside `<modelsRootDir>/core_sr/`,
  * preferring anime model when preferAnime is true.
  */

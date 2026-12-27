@@ -23,6 +23,7 @@ class NexoAppContainer(context: Context) {
         dao = database.projectDao(),
         photoConfigDao = database.photoConfigDao(),
         videoConfigDao = database.videoConfigDao(),
+        txt2ImgConfigDao = database.txt2ImgConfigDao(),
     )
     val settingsDataStore: SettingsDataStore = SettingsDataStore(appContext)
     val modelFileManager: ModelFileManager = ModelFileManager(appContext)

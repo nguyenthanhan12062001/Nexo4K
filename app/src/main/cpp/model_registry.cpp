@@ -164,6 +164,8 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
     if (packId == "dreamshaper_sd15") {
         // stable-diffusion.cpp natively loads .gguf / .safetensors / .ckpt single-file checkpoints.
         stats.hasRequiredFiles = hasSdCheckpoint;
+    } else if (packId == "sd15_lcm_lora" || packId == "sd15_vae") {
+        stats.hasRequiredFiles = hasSdCheckpoint || hasModelBinary;
     } else if (packId == "core_sr") {
         const bool hasX4Param = lowerNames.count("realesrgan-x4plus.param") > 0 &&
                                 lowerNames.count("realesrgan-x4plus.bin") > 0;
@@ -198,7 +200,8 @@ std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::st
         const bool isAux = lower.find("controlnet") != std::string::npos ||
                            lower.find("control_v11") != std::string::npos ||
                            lower.find("taesd") != std::string::npos ||
-                           lower.find("lora") != std::string::npos;
+                           lower.find("lora") != std::string::npos ||
+                           lower.find("vae") != std::string::npos;
         if (isAux) continue;
 
         if (endsWith(lower, ".gguf") && bestGguf.empty()) {
@@ -251,6 +254,56 @@ std::string findSdTaesdPath(const std::string& modelsRootDir, const std::string&
         if (lower.find("taesd") == std::string::npos) continue;
         if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
         return entry.path().string();
+    }
+    return {};
+}
+
+std::string findSdVaePath(const std::string& modelsRootDir, const std::string& packId) {
+    if (modelsRootDir.empty()) return {};
+    std::error_code ec;
+    const fs::path roots[2] = {
+        fs::path(modelsRootDir) / "sd15_vae",
+        packId.empty() ? fs::path() : (fs::path(modelsRootDir) / packId),
+    };
+    for (int idx = 0; idx < 2; ++idx) {
+        const fs::path& dir = roots[idx];
+        if (dir.empty() || !fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
+        for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+            if (ec || !entry.is_regular_file(ec)) continue;
+            const std::string lower = toLower(entry.path().filename().string());
+            const uint64_t sz = entry.file_size(ec);
+            if (ec || sz < 16ULL * 1024ULL * 1024ULL) continue;
+            if (!hasAnyExt(lower, {".safetensors", ".ckpt", ".gguf", ".pt"})) continue;
+            if (idx == 1 && lower.find("vae") == std::string::npos) continue;
+            if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+            return entry.path().string();
+        }
+    }
+    return {};
+}
+
+std::string findSdLcmLoraPath(const std::string& modelsRootDir, const std::string& packId) {
+    if (modelsRootDir.empty()) return {};
+    std::error_code ec;
+    const fs::path roots[2] = {
+        fs::path(modelsRootDir) / "sd15_lcm_lora",
+        packId.empty() ? fs::path() : (fs::path(modelsRootDir) / packId),
+    };
+    for (int idx = 0; idx < 2; ++idx) {
+        const fs::path& dir = roots[idx];
+        if (dir.empty() || !fs::exists(dir, ec) || !fs::is_directory(dir, ec)) continue;
+        for (const auto& entry : fs::recursive_directory_iterator(dir, ec)) {
+            if (ec || !entry.is_regular_file(ec)) continue;
+            const std::string lower = toLower(entry.path().filename().string());
+            const uint64_t sz = entry.file_size(ec);
+            if (ec || sz < 1024ULL * 1024ULL) continue;
+            if (!hasAnyExt(lower, {".safetensors", ".ckpt", ".gguf"})) continue;
+            if (idx == 1 && lower.find("lcm") == std::string::npos && lower.find("lora") == std::string::npos) {
+                continue;
+            }
+            if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+            return entry.path().string();
+        }
     }
     return {};
 }

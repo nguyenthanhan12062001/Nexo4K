@@ -18,7 +18,11 @@ import com.nexo.ai4k.R
 import com.nexo.ai4k.core.designsystem.components.NexoBottomDestination
 import com.nexo.ai4k.core.di.NexoAppContainer
 import com.nexo.ai4k.core.model.MediaType
+import androidx.compose.material3.SnackbarHostState
 import com.nexo.ai4k.feature.about.impl.AboutScreen
+import com.nexo.ai4k.feature.create.api.CreateEffect
+import com.nexo.ai4k.feature.create.impl.CreateScreen
+import com.nexo.ai4k.feature.create.impl.CreateViewModel
 import com.nexo.ai4k.feature.photo.impl.PhotoStudioScreen
 import com.nexo.ai4k.feature.photo.impl.PhotoStudioSheets
 import com.nexo.ai4k.feature.photo.impl.PhotoStudioViewModel
@@ -36,6 +40,7 @@ import com.nexo.ai4k.feature.welcome.impl.WelcomeScreen
 object NexoRoutes {
     const val WELCOME = "welcome"
     const val PROJECTS = "projects"
+    const val CREATE = "create"
     const val PHOTO = "photo/{projectId}"
     const val VIDEO = "video/{projectId}"
     const val PROCESSING = "processing/{projectId}"
@@ -67,6 +72,7 @@ fun NexoNavHost(
         if (current != target) {
             val route = when (target) {
                 NexoBottomDestination.PROJECTS -> NexoRoutes.PROJECTS
+                NexoBottomDestination.CREATE -> NexoRoutes.CREATE
                 NexoBottomDestination.PHOTO -> NexoRoutes.photo()
                 NexoBottomDestination.VIDEO -> NexoRoutes.video()
                 NexoBottomDestination.SETTINGS -> NexoRoutes.MODELS
@@ -128,6 +134,52 @@ fun NexoNavHost(
                 onDeleteProject = projectsViewModel::deleteProject,
                 onBottomNavSelect = { dest ->
                     navigateBottomTab(NexoBottomDestination.PROJECTS, dest)
+                },
+            )
+        }
+
+        composable(NexoRoutes.CREATE) { entry ->
+            val vm: CreateViewModel = viewModel(entry) {
+                CreateViewModel(
+                    appContext = context.applicationContext,
+                    projectRepository = container.projectRepository,
+                    settingsDataStore = container.settingsDataStore,
+                )
+            }
+            val createState by vm.uiState.collectAsStateWithLifecycle()
+            val snackbarHostState = remember { SnackbarHostState() }
+            LaunchedEffect(settingsState.modelPacks) {
+                vm.refreshAssets()
+            }
+            LaunchedEffect(vm) {
+                vm.effects.collect { effect ->
+                    when (effect) {
+                        is CreateEffect.ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+                        is CreateEffect.OpenPhotoStudio -> navController.navigate(NexoRoutes.photo(effect.projectId))
+                        is CreateEffect.ShareImage -> {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = effect.mimeType
+                                putExtra(Intent.EXTRA_STREAM, effect.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(
+                                    shareIntent,
+                                    context.getString(R.string.photo_share_chooser_title),
+                                ),
+                            )
+                        }
+                        CreateEffect.OpenModels -> navController.navigate(NexoRoutes.MODELS)
+                    }
+                }
+            }
+            CreateScreen(
+                uiState = createState,
+                snackbarHostState = snackbarHostState,
+                onEvent = vm::onEvent,
+                onOpenModels = { navController.navigate(NexoRoutes.MODELS) },
+                onBottomNavSelect = { dest ->
+                    navigateBottomTab(NexoBottomDestination.CREATE, dest)
                 },
             )
         }

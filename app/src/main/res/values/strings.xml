@@ -2,7 +2,7 @@
     <string name="app_name">Nexo4K</string>
     <string name="app_subtitle">Nâng Cấp Ảnh &amp; Video AI (Offline)</string>
     <string name="app_author">Nguyen Thanh An</string>
-    <string name="app_version_value">1.0.1</string>
+    <string name="app_version_value">1.1.0</string>
     <string name="app_slogan">Cùng Nexo4K, lưu giữ những khoảnh khắc đẹp nhất!</string>
     <string name="app_android_req">Android 13+</string>
 
@@ -28,6 +28,7 @@
 
     <!-- Bottom Nav -->
     <string name="nav_projects">Dự án</string>
+    <string name="nav_create">Tạo ảnh</string>
     <string name="nav_photo">Studio Ảnh</string>
     <string name="nav_video">Studio Video</string>
     <string name="nav_settings">Cài đặt</string>
@@ -202,6 +203,8 @@
     <string name="models_usecase_face_codeformer">Chân dung &amp; ảnh cũ (~250 MB): CodeFormer + YuNet qua ONNX Runtime Mobile (fallback FaceDetector/C++20 nếu thiếu file)</string>
     <string name="models_usecase_pro_upscale">Nâng cao (~80 MB): sắc nét chi tiết mịn, kiến trúc, texture</string>
     <string name="models_usecase_dreamshaper_sd15">Mô hình chính Tái tạo chi tiết (~1.57 GB): Stable Diffusion 1.5 (tải trực tiếp Q4_0 .gguf, hoặc nhập .safetensors / .ckpt)</string>
+    <string name="models_usecase_sd15_lcm_lora">Tăng tốc tạo ảnh gấp 3× (~130 MB): chỉ cần 4–8 bước thay vì 20 bước.</string>
+    <string name="models_usecase_sd15_vae">Tùy chọn (~318 MB): VAE ổn định màu da &amp; độ nét chi tiết nhỏ cho SD 1.5.</string>
     <string name="models_usecase_video_rife">Dành cho Studio Video (~20 MB): nội suy 30fps → 60fps</string>
     <string name="models_note_manual_import">Nhấn “Tải về” để tải trực tiếp từ Hugging Face trong app, hoặc “Nhập file” nếu bạn đã có sẵn file trên máy.</string>
     <string name="models_download_action">Tải về</string>
@@ -342,4 +345,72 @@
     <string name="settings_benchmark_cta">Đo tốc độ xử lý C++20 (Benchmark)</string>
     <string name="settings_benchmark_running">Đang đo tốc độ…</string>
     <string name="settings_benchmark_result_fmt">Đo lại benchmark (Gần nhất: %1$s MP/s)</string>
+
+    <!-- Create Studio (Txt2Img) -->
+    <string name="create_title">Tạo ảnh AI</string>
+    <string name="create_missing_sd15_title">Cần gói Stable Diffusion 1.5</string>
+    <string name="create_missing_sd15_notice">Chưa có tệp SD 1.5 (.gguf / .safetensors / .ckpt) để tạo ảnh. Nhấn để tải hoặc nhập gói (~1.57 GB).</string>
+    <string name="create_open_models_cta">Mở kho mô hình</string>
+    <string name="create_asset_sd15">SD 1.5</string>
+    <string name="create_asset_lcm">LCM-LoRA</string>
+    <string name="create_asset_vae">VAE</string>
+    <string name="create_asset_sr">4K ESRGAN</string>
+    <string name="create_prompt_label">Mô tả ảnh (Prompt)</string>
+    <string name="create_prompt_hint">Ví dụ: cô gái mặc áo dài bên hồ sen lúc bình minh, ánh sáng vàng ấm…</string>
+    <string name="create_auto_enhance">Tối ưu prompt tự động</string>
+    <string name="create_negative_label">Loại trừ (Negative Prompt)</string>
+    <string name="create_ideas_label">Gợi ý nhanh</string>
+    <string name="create_idea_1_label">Vịnh Hạ Long</string>
+    <string name="create_idea_1_prompt">Ha Long Bay limestone islands at golden sunrise, emerald calm water, mist, photorealistic, 8k</string>
+    <string name="create_idea_2_label">Cyberpunk Sài Gòn</string>
+    <string name="create_idea_2_prompt">futuristic neon cyberpunk street market at night in rain, glowing reflections, volumetric fog</string>
+    <string name="create_idea_3_label">Chân dung nàng thơ</string>
+    <string name="create_idea_3_prompt">close-up portrait of a young woman in traditional silk dress, soft studio light, sparkling eyes</string>
+    <string name="create_idea_4_label">Anime đền cổ</string>
+    <string name="create_idea_4_prompt">ancient mountain shrine surrounded by cherry blossoms under starry twilight sky, anime key visual</string>
+    <string name="create_style_title">Phong cách</string>
+    <string name="create_style_photo">Chân thực</string>
+    <string name="create_style_anime">Anime</string>
+    <string name="create_style_concept">Concept Art</string>
+    <string name="create_style_portrait">Chân dung</string>
+    <string name="create_style_cinema">Điện ảnh</string>
+    <string name="create_ratio_title">Tỷ lệ khung hình</string>
+    <string name="create_speed_title">Chế độ tạo ảnh</string>
+    <string name="create_mode_fast_lcm">Nhanh (LCM)</string>
+    <string name="create_mode_fast_sub">4–8 bước</string>
+    <string name="create_mode_fast_fallback_sub">12 bước</string>
+    <string name="create_mode_quality">Chất lượng cao</string>
+    <string name="create_mode_quality_sub">18 bước DPM++</string>
+    <string name="create_lcm_missing_hint">Chưa có gói LCM-LoRA (~130 MB) — đã dùng tốc độ trung bình 12 bước. Có thể tải thêm trong Kho mô hình.</string>
+    <string name="create_advanced_title">Tùy chỉnh nâng cao</string>
+    <string name="create_sampler_label">Thuật toán lấy mẫu (Sampler)</string>
+    <string name="create_steps_fmt">Số bước (Steps): %1$d</string>
+    <string name="create_cfg_fmt">Độ bám prompt (CFG): %1$s</string>
+    <string name="create_clip_skip_label">CLIP Skip</string>
+    <string name="create_seed_label">Seed (-1 = ngẫu nhiên)</string>
+    <string name="create_seed_random">Ngẫu nhiên</string>
+    <string name="create_seed_lock_last">Giữ Seed vừa tạo</string>
+    <string name="create_toggle_vae">Dùng VAE rời (ft-mse-840000)</string>
+    <string name="create_toggle_hires">Hi-Res Fix 1.5× (chi tiết sắc hơn)</string>
+    <string name="create_hires_denoise_fmt">Mức chi tiết Hi-Res: %1$s</string>
+    <string name="create_toggle_upscale4k">Tự động nâng cấp 2K / 4K (Real-ESRGAN)</string>
+    <string name="create_toggle_face_restore">Làm nét khuôn mặt (CodeFormer ONNX)</string>
+    <string name="create_generate_cta">Tạo ảnh ngay</string>
+    <string name="create_generating_cta">Đang tạo ảnh…</string>
+    <string name="create_cancel_cta">Hủy</string>
+    <string name="create_prompt_required_msg">Vui lòng nhập mô tả ảnh (Prompt) trước khi tạo.</string>
+    <string name="create_stage_loading_model">Đang nạp mô hình SD 1.5…</string>
+    <string name="create_stage_sampling_fmt">Đang vẽ bước %1$d / %2$d</string>
+    <string name="create_stage_upscale_4k">Đang nâng cấp 2K/4K (Real-ESRGAN + AgX)</string>
+    <string name="create_done_toast">Đã tạo ảnh hoàn tất!</string>
+    <string name="create_result_title">Kết quả vừa tạo</string>
+    <string name="create_seed_badge_fmt">Seed: %1$d</string>
+    <string name="create_action_save">Lưu</string>
+    <string name="create_action_share">Chia sẻ</string>
+    <string name="create_action_variation">Biến thể</string>
+    <string name="create_action_photo_studio">Mở Photo Studio</string>
+    <string name="create_history_title">Lịch sử tạo gần đây</string>
+    <string name="cd_create_result_image">Ảnh được tạo bởi AI offline</string>
+    <string name="cd_clear_prompt">Xóa mô tả</string>
+    <string name="cd_delete_history">Xóa khỏi lịch sử</string>
 </resources>

@@ -176,6 +176,38 @@ class SettingsDataStore(
                 ),
             ),
             ModelPack(
+                id = "sd15_lcm_lora",
+                name = "LCM-LoRA SD 1.5 (Nhanh 4–6 bước)",
+                sizeGb = 0.13f,
+                backendTag = "LoRA / SAF",
+                isInstalled = false,
+                isRecommendedForPhoto = true,
+                requiredFilesHint = "pytorch_lora_weights.safetensors",
+                sourceUrl = "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "pytorch_lora_weights.safetensors",
+                        downloadUrl = "https://huggingface.co/latent-consistency/lcm-lora-sdv1-5/resolve/main/pytorch_lora_weights.safetensors",
+                    ),
+                ),
+            ),
+            ModelPack(
+                id = "sd15_vae",
+                name = "VAE ft-mse-840000 (Màu chuẩn)",
+                sizeGb = 0.31f,
+                backendTag = "VAE / SAF",
+                isInstalled = false,
+                isRecommendedForPhoto = false,
+                requiredFilesHint = "vae-ft-mse-840000-ema-pruned.safetensors",
+                sourceUrl = "https://huggingface.co/stabilityai/sd-vae-ft-mse-original",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "vae-ft-mse-840000-ema-pruned.safetensors",
+                        downloadUrl = "https://huggingface.co/stabilityai/sd-vae-ft-mse-original/resolve/main/vae-ft-mse-840000-ema-pruned.safetensors",
+                    ),
+                ),
+            ),
+            ModelPack(
                 id = "video_rife",
                 name = "RIFE v4.6 (30→60fps)",
                 sizeGb = 0.02f,

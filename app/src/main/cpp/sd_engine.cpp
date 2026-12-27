@@ -24,6 +24,7 @@ namespace {
 struct SdContextCache {
     sd_ctx_t* ctx = nullptr;
     std::string modelPath;
+    std::string vaePath;
     std::string controlNetPath;
     std::string taesdPath;
     uint64_t inode = 0;
@@ -80,6 +81,7 @@ inline void trySetBool(sd_opt_t* opt, const char* key, bool value) noexcept {
 }
 
 inline void trySetString(sd_opt_t* opt, const char* key, const char* value) noexcept {
+    if (!value) return;
     if (sd_opt_set_string(opt, key, value) != SD_STATUS_OK) {
         SD_LOGI("Optional string key '%s' skipped", key);
     }
@@ -152,7 +154,7 @@ bool unpackTensorU8ToLinear(
     return true;
 }
 
-bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
+bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     struct stat st{};
     if (::stat(req.modelPath.c_str(), &st) != 0 || st.st_size < 1024L * 1024L) {
         if (outError) *outError = "SD 1.5 checkpoint file is missing or incomplete";
@@ -163,9 +165,16 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     const int64_t mtimeSec = static_cast<int64_t>(st.st_mtim.tv_sec);
     const int64_t fsize = static_cast<int64_t>(st.st_size);
 
-    const std::string effectiveControlNet = req.preserveLayout ? req.controlNetPath : std::string();
+    std::error_code ec;
+    const std::string effectiveVae = (!req.vaePath.empty() && fs::is_regular_file(req.vaePath, ec))
+        ? req.vaePath
+        : std::string();
+    const std::string effectiveControlNet = (req.preserveLayout && !req.controlNetPath.empty())
+        ? req.controlNetPath
+        : std::string();
     const bool hit = gSdCache.ctx != nullptr &&
                      gSdCache.modelPath == req.modelPath &&
+                     gSdCache.vaePath == effectiveVae &&
                      gSdCache.controlNetPath == effectiveControlNet &&
                      gSdCache.taesdPath == req.taesdPath &&
                      gSdCache.inode == inode &&
@@ -201,8 +210,13 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
     trySetBool(ctxOpt, "enable_mmap", true);
     trySetBool(ctxOpt, "diffusion_flash_attn", true);
+    if (!effectiveVae.empty()) {
+        trySetString(ctxOpt, "vae_path", effectiveVae.c_str());
+    }
     if (!req.taesdPath.empty()) {
         trySetString(ctxOpt, "taesd_path", req.taesdPath.c_str());
+        // Keep TAESD for fast previews while decoding final output with the full VAE.
+        trySetBool(ctxOpt, "tae_preview_only", true);
     }
     if (!effectiveControlNet.empty()) {
         trySetString(ctxOpt, "control_net_path", effectiveControlNet.c_str());
@@ -212,12 +226,12 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     }
 
 #ifdef NEXO_SD_VULKAN
-    trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "default");
+    trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "auto");
 #endif
 
-    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d, cn=%d, taesd=%d)",
+    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d, vae=%d, cn=%d, taesd=%d)",
             req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.lowMemoryMode ? 1 : 0,
-            effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
+            effectiveVae.empty() ? 0 : 1, effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
 
     sd_ctx_t* created = nullptr;
     const sd_status_t stCreate = sd_ctx_create(ctxOpt, &created);
@@ -232,6 +246,7 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
 
     gSdCache.ctx = created;
     gSdCache.modelPath = req.modelPath;
+    gSdCache.vaePath = effectiveVae;
     gSdCache.controlNetPath = effectiveControlNet;
     gSdCache.taesdPath = req.taesdPath;
     gSdCache.inode = inode;
@@ -242,12 +257,28 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     return true;
 }
 
+const char* normalizeSamplerName(const std::string& raw) noexcept {
+    if (raw == "lcm") return "lcm";
+    if (raw == "dpm++2m") return "dpm++2m";
+    if (raw == "euler") return "euler";
+    return "euler_a";
+}
+
+const char* normalizeSchedulerName(const std::string& raw, const char* samplerName) noexcept {
+    if (std::strcmp(samplerName, "lcm") == 0) return "lcm";
+    if (raw == "lcm") return "lcm";
+    if (raw == "ays") return "ays";
+    if (raw == "discrete") return "discrete";
+    return "karras";
+}
+
 }  // namespace
 
-ErrorCode runStableDiffusionImg2Img(
-    const ImageBuffer& src,
+ErrorCode runStableDiffusionGenerate(
+    const ImageBuffer* initSrc,
     ImageBuffer& dst,
-    const SdImg2ImgRequest& req,
+    const SdGenerateRequest& req,
+    int64_t* outResolvedSeed,
     std::string* outError,
     const CancelCheck& isCancelled,
     const std::function<void(int32_t step, int32_t totalSteps)>& onStepProgress) {
@@ -268,31 +299,24 @@ ErrorCode runStableDiffusionImg2Img(
     }
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
 
-    // Fit working dimensions preserving aspect ratio on 64px grid (max 512–768px for SD 1.5 stability).
-    const int32_t maxEdge = alignTo64(req.width, 384, req.lowMemoryMode ? 512 : 768);
-    const float srcAspect = static_cast<float>(src.width) / static_cast<float>(std::max(1, src.height));
-    int32_t sdW = maxEdge;
-    int32_t sdH = maxEdge;
-    if (srcAspect >= 1.0f) {
-        sdH = alignTo64(static_cast<int32_t>(std::round(maxEdge / srcAspect)), 384, maxEdge);
-    } else {
-        sdW = alignTo64(static_cast<int32_t>(std::round(maxEdge * srcAspect)), 384, maxEdge);
-    }
-
-    std::vector<uint8_t> initRgb;
-    resizeToRgbU8(src, sdW, sdH, initRgb);
-
-    int64_t shape[3] = {3, sdW, sdH};
-    sd_tensor_t* initTensor = sd_tensor_create(
-        SD_TENSOR_U8, 3, shape, initRgb.data(), initRgb.size());
-    if (!initTensor) {
-        if (outError) *outError = "Failed to allocate init_image tensor";
-        return ErrorCode::kOutOfMemory;
+    const bool hasInit = (initSrc != nullptr && initSrc->width > 0 && initSrc->height > 0);
+    const int32_t maxGrid = req.lowMemoryMode ? 576 : 768;
+    int32_t sdW = alignTo64(req.width, 256, maxGrid);
+    int32_t sdH = alignTo64(req.height, 256, maxGrid);
+    if (hasInit) {
+        const int32_t maxEdge = alignTo64(req.width, 384, req.lowMemoryMode ? 512 : 768);
+        const float srcAspect = static_cast<float>(initSrc->width) / static_cast<float>(std::max(1, initSrc->height));
+        sdW = maxEdge;
+        sdH = maxEdge;
+        if (srcAspect >= 1.0f) {
+            sdH = alignTo64(static_cast<int32_t>(std::round(maxEdge / srcAspect)), 384, maxEdge);
+        } else {
+            sdW = alignTo64(static_cast<int32_t>(std::round(maxEdge * srcAspect)), 384, maxEdge);
+        }
     }
 
     sd_img_gen_opt_t* imgOpt = sd_img_gen_opt_create();
     if (!imgOpt) {
-        sd_tensor_free(initTensor);
         if (outError) *outError = "Failed to allocate sd_img_gen_opt_t";
         return ErrorCode::kOutOfMemory;
     }
@@ -304,39 +328,93 @@ ErrorCode runStableDiffusionImg2Img(
         ? "blurry, lowres, jpeg artifacts, distorted, deformed, oversaturated, cartoon, watermark"
         : req.negativePrompt;
 
-    const float strength = clampf(req.strength, 0.08f, req.preserveLayout ? 0.58f : 0.88f);
-    const int32_t steps = std::clamp(req.steps, 6, 40);
-    const float cfg = clampf(req.cfgScale, 1.5f, 14.0f);
+    const char* samplerName = normalizeSamplerName(req.sampler);
+    const char* schedulerName = normalizeSchedulerName(req.scheduler, samplerName);
+    const int32_t steps = std::clamp(req.steps, 4, 40);
+    const float cfg = clampf(req.cfgScale, 1.0f, 14.0f);
+    const int32_t clipSkip = std::clamp(req.clipSkip, 1, 2);
     const int64_t seed = req.seed >= 0
         ? req.seed
         : static_cast<int64_t>(std::chrono::steady_clock::now().time_since_epoch().count() & 0x7FFFFFFFLL);
+    if (outResolvedSeed) {
+        *outResolvedSeed = seed;
+    }
 
-    sd_opt_set_string(imgOpt, "prompt", effectivePrompt.c_str());
+    if (sd_opt_set_string(imgOpt, "prompt", effectivePrompt.c_str()) != SD_STATUS_OK) {
+        const char* err = sd_get_last_error();
+        sd_opt_free(imgOpt);
+        if (outError) *outError = err ? err : "Failed to set prompt";
+        return ErrorCode::kInternalError;
+    }
     trySetString(imgOpt, "negative_prompt", effectiveNeg.c_str());
     trySetInt(imgOpt, "width", sdW);
     trySetInt(imgOpt, "height", sdH);
     trySetInt(imgOpt, "seed", seed);
-    trySetInt(imgOpt, "clip_skip", 1);
+    trySetInt(imgOpt, "clip_skip", clipSkip);
     trySetInt(imgOpt, "sample.steps", steps);
     trySetFloat(imgOpt, "sample.guidance.txt_cfg", static_cast<double>(cfg));
-    trySetFloat(imgOpt, "strength", static_cast<double>(strength));
-    trySetString(imgOpt, "sample.method", "euler_a");
-    trySetString(imgOpt, "sample.scheduler", "karras");
+    trySetString(imgOpt, "sample.method", samplerName);
+    trySetString(imgOpt, "sample.scheduler", schedulerName);
     trySetBool(imgOpt, "vae_tiling.enabled", true);
 
-    const sd_status_t setInitStatus = sd_opt_set_tensor(imgOpt, "init_image", initTensor);
-    if (req.preserveLayout && !gSdCache.controlNetPath.empty()) {
-        trySetFloat(imgOpt, "control_strength", 0.78);
-        if (sd_opt_set_tensor(imgOpt, "control_image", initTensor) != SD_STATUS_OK) {
-            SD_LOGI("Optional control_image tensor key skipped");
+    if (!req.loras.empty()) {
+        std::vector<sd_lora_t> activeLoras;
+        activeLoras.reserve(req.loras.size());
+        for (const auto& l : req.loras) {
+            if (l.path.empty() || l.weight <= 0.01f) continue;
+            if (!fs::is_regular_file(l.path, ec)) continue;
+            sd_lora_t lora{};
+            lora.is_high_noise = false;
+            lora.multiplier = clampf(l.weight, 0.05f, 1.5f);
+            lora.path = l.path.c_str();
+            activeLoras.push_back(lora);
+        }
+        if (!activeLoras.empty()) {
+            if (sd_opt_set_loras(imgOpt, "loras", activeLoras.data(), activeLoras.size()) != SD_STATUS_OK) {
+                SD_LOGI("Optional LoRA binding skipped: %s",
+                        sd_get_last_error() ? sd_get_last_error() : "unsupported");
+            }
         }
     }
-    sd_tensor_free(initTensor);
-    if (setInitStatus != SD_STATUS_OK) {
-        const char* err = sd_get_last_error();
-        sd_opt_free(imgOpt);
-        if (outError) *outError = err ? err : "Failed to bind init_image tensor for Img2Img";
-        return ErrorCode::kInternalError;
+
+    if (req.enableHiResFix) {
+        trySetBool(imgOpt, "hires.enabled", true);
+        trySetString(imgOpt, "hires.upscaler", "latent");
+        trySetFloat(imgOpt, "hires.scale", static_cast<double>(clampf(req.hiResScale, 1.25f, 2.0f)));
+        trySetInt(imgOpt, "hires.steps", std::clamp(req.hiResSteps, 4, 24));
+        trySetFloat(imgOpt, "hires.denoising_strength", static_cast<double>(clampf(req.hiResDenoise, 0.15f, 0.65f)));
+    }
+
+    if (hasInit) {
+        std::vector<uint8_t> initRgb;
+        resizeToRgbU8(*initSrc, sdW, sdH, initRgb);
+
+        int64_t shape[3] = {3, sdW, sdH};
+        sd_tensor_t* initTensor = sd_tensor_create(
+            SD_TENSOR_U8, 3, shape, initRgb.data(), initRgb.size());
+        if (!initTensor) {
+            sd_opt_free(imgOpt);
+            if (outError) *outError = "Failed to allocate init_image tensor";
+            return ErrorCode::kOutOfMemory;
+        }
+
+        const float strength = clampf(req.strength, 0.08f, req.preserveLayout ? 0.58f : 0.88f);
+        trySetFloat(imgOpt, "strength", static_cast<double>(strength));
+
+        const sd_status_t setInitStatus = sd_opt_set_tensor(imgOpt, "init_image", initTensor);
+        if (req.preserveLayout && !gSdCache.controlNetPath.empty()) {
+            trySetFloat(imgOpt, "control_strength", 0.78);
+            if (sd_opt_set_tensor(imgOpt, "control_image", initTensor) != SD_STATUS_OK) {
+                SD_LOGI("Optional control_image tensor key skipped");
+            }
+        }
+        sd_tensor_free(initTensor);
+        if (setInitStatus != SD_STATUS_OK) {
+            const char* err = sd_get_last_error();
+            sd_opt_free(imgOpt);
+            if (outError) *outError = err ? err : "Failed to bind init_image tensor for Img2Img";
+            return ErrorCode::kInternalError;
+        }
     }
 
     sd_cancel_generation(gSdCache.ctx, SD_CANCEL_RESET);
@@ -362,7 +440,7 @@ ErrorCode runStableDiffusionImg2Img(
         const char* err = sd_get_last_error();
         SD_LOGE("sd_generate_image failed: %s", err ? err : "no output image");
         if (result) sd_result_free(result);
-        if (outError) *outError = err ? err : "Stable Diffusion Img2Img returned no image";
+        if (outError) *outError = err ? err : "Stable Diffusion returned no image";
         return ErrorCode::kInternalError;
     }
 
@@ -403,6 +481,37 @@ ErrorCode runStableDiffusionImg2Img(
 
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
     return ErrorCode::kOk;
+}
+
+ErrorCode runStableDiffusionImg2Img(
+    const ImageBuffer& src,
+    ImageBuffer& dst,
+    const SdImg2ImgRequest& req,
+    std::string* outError,
+    const CancelCheck& isCancelled,
+    const std::function<void(int32_t step, int32_t totalSteps)>& onStepProgress) {
+    SdGenerateRequest gen{
+        .modelPath = req.modelPath,
+        .controlNetPath = req.controlNetPath,
+        .taesdPath = req.taesdPath,
+        .vaePath = req.vaePath,
+        .prompt = req.prompt,
+        .negativePrompt = req.negativePrompt,
+        .sampler = "euler_a",
+        .scheduler = "karras",
+        .width = req.width,
+        .height = req.height,
+        .steps = req.steps,
+        .cfgScale = req.cfgScale,
+        .strength = req.strength,
+        .clipSkip = req.clipSkip,
+        .seed = req.seed,
+        .threads = req.threads,
+        .useGpu = req.useGpu,
+        .preserveLayout = req.preserveLayout,
+        .lowMemoryMode = req.lowMemoryMode,
+    };
+    return runStableDiffusionGenerate(&src, dst, gen, nullptr, outError, isCancelled, onStepProgress);
 }
 
 bool isSdContextWarm() noexcept {

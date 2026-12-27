@@ -12,6 +12,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.nexo.ai4k.core.model.CreateStylePreset
 import com.nexo.ai4k.core.model.ContentType
 import com.nexo.ai4k.core.model.EnhancementLevel
 import com.nexo.ai4k.core.model.ExportFormat
@@ -19,6 +20,9 @@ import com.nexo.ai4k.core.model.ExportResolution
 import com.nexo.ai4k.core.model.MediaType
 import com.nexo.ai4k.core.model.PhotoConfig
 import com.nexo.ai4k.core.model.Project
+import com.nexo.ai4k.core.model.SdAspectRatio
+import com.nexo.ai4k.core.model.SdSampler
+import com.nexo.ai4k.core.model.Txt2ImgConfig
 import com.nexo.ai4k.core.model.VideoConfig
 import com.nexo.ai4k.core.model.VideoOutputResolution
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +73,33 @@ data class VideoConfigEntity(
     val keepOriginalAudio: Boolean,
     val bitrateMbps: Int,
     val outputResolution: String,
+    val updatedAt: Long,
+)
+
+@Entity(tableName = "txt2img_configs")
+data class Txt2ImgConfigEntity(
+    @PrimaryKey val id: String,
+    val prompt: String,
+    val negativePrompt: String,
+    val autoEnhancePrompt: Boolean,
+    val stylePreset: String,
+    val aspectRatio: String,
+    val sampler: String,
+    val steps: Int,
+    val cfgScale: Float,
+    val clipSkip: Int,
+    val seed: Long,
+    val lastSeedUsed: Long,
+    val useLcmLora: Boolean,
+    val lcmLoraWeight: Float,
+    val useCustomVae: Boolean,
+    val enableHiResFix: Boolean,
+    val hiResDenoise: Float,
+    val enableAutoUpscale4k: Boolean,
+    val upscaleResolution: String,
+    val enableFaceRestore: Boolean,
+    val resultUri: String?,
+    val backendUsed: String,
     val updatedAt: Long,
 )
 
@@ -129,15 +160,39 @@ interface VideoConfigDao {
     suspend fun deleteById(projectId: String)
 }
 
+@Dao
+interface Txt2ImgConfigDao {
+    @Query("SELECT * FROM txt2img_configs WHERE id = :id LIMIT 1")
+    fun observeById(id: String): Flow<Txt2ImgConfigEntity?>
+
+    @Query("SELECT * FROM txt2img_configs ORDER BY updatedAt DESC LIMIT :limit")
+    fun observeRecent(limit: Int = 12): Flow<List<Txt2ImgConfigEntity>>
+
+    @Query("SELECT * FROM txt2img_configs WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): Txt2ImgConfigEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: Txt2ImgConfigEntity)
+
+    @Query("DELETE FROM txt2img_configs WHERE id = :id")
+    suspend fun deleteById(id: String)
+}
+
 @Database(
-    entities = [ProjectEntity::class, PhotoConfigEntity::class, VideoConfigEntity::class],
-    version = 3,
+    entities = [
+        ProjectEntity::class,
+        PhotoConfigEntity::class,
+        VideoConfigEntity::class,
+        Txt2ImgConfigEntity::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class NexoDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun photoConfigDao(): PhotoConfigDao
     abstract fun videoConfigDao(): VideoConfigDao
+    abstract fun txt2ImgConfigDao(): Txt2ImgConfigDao
 
     companion object {
         @Volatile
@@ -197,6 +252,41 @@ abstract class NexoDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `txt2img_configs` (
+                        `id` TEXT NOT NULL,
+                        `prompt` TEXT NOT NULL,
+                        `negativePrompt` TEXT NOT NULL,
+                        `autoEnhancePrompt` INTEGER NOT NULL,
+                        `stylePreset` TEXT NOT NULL,
+                        `aspectRatio` TEXT NOT NULL,
+                        `sampler` TEXT NOT NULL,
+                        `steps` INTEGER NOT NULL,
+                        `cfgScale` REAL NOT NULL,
+                        `clipSkip` INTEGER NOT NULL,
+                        `seed` INTEGER NOT NULL,
+                        `lastSeedUsed` INTEGER NOT NULL,
+                        `useLcmLora` INTEGER NOT NULL,
+                        `lcmLoraWeight` REAL NOT NULL,
+                        `useCustomVae` INTEGER NOT NULL,
+                        `enableHiResFix` INTEGER NOT NULL,
+                        `hiResDenoise` REAL NOT NULL,
+                        `enableAutoUpscale4k` INTEGER NOT NULL,
+                        `upscaleResolution` TEXT NOT NULL,
+                        `enableFaceRestore` INTEGER NOT NULL,
+                        `resultUri` TEXT,
+                        `backendUsed` TEXT NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun getInstance(context: Context): NexoDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -204,7 +294,7 @@ abstract class NexoDatabase : RoomDatabase() {
                     NexoDatabase::class.java,
                     "nexo4k.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -229,12 +319,19 @@ interface ProjectRepository {
     fun observeVideoConfig(projectId: String): Flow<VideoConfig?>
     suspend fun getVideoConfig(projectId: String): VideoConfig?
     suspend fun saveVideoConfig(config: VideoConfig)
+
+    fun observeTxt2ImgConfig(id: String): Flow<Txt2ImgConfig?>
+    fun observeRecentTxt2ImgConfigs(limit: Int = 12): Flow<List<Txt2ImgConfig>>
+    suspend fun getTxt2ImgConfig(id: String): Txt2ImgConfig?
+    suspend fun saveTxt2ImgConfig(config: Txt2ImgConfig)
+    suspend fun deleteTxt2ImgConfig(id: String)
 }
 
 class RoomProjectRepository(
     private val dao: ProjectDao,
     private val photoConfigDao: PhotoConfigDao,
     private val videoConfigDao: VideoConfigDao,
+    private val txt2ImgConfigDao: Txt2ImgConfigDao,
 ) : ProjectRepository {
 
     override fun observeProjects(): Flow<List<Project>> =
@@ -291,6 +388,23 @@ class RoomProjectRepository(
 
     override suspend fun saveVideoConfig(config: VideoConfig) {
         videoConfigDao.upsert(config.toEntity())
+    }
+
+    override fun observeTxt2ImgConfig(id: String): Flow<Txt2ImgConfig?> =
+        txt2ImgConfigDao.observeById(id).map { it?.toDomain() }
+
+    override fun observeRecentTxt2ImgConfigs(limit: Int): Flow<List<Txt2ImgConfig>> =
+        txt2ImgConfigDao.observeRecent(limit).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getTxt2ImgConfig(id: String): Txt2ImgConfig? =
+        txt2ImgConfigDao.getById(id)?.toDomain()
+
+    override suspend fun saveTxt2ImgConfig(config: Txt2ImgConfig) {
+        txt2ImgConfigDao.upsert(config.toEntity())
+    }
+
+    override suspend fun deleteTxt2ImgConfig(id: String) {
+        txt2ImgConfigDao.deleteById(id)
     }
 
     private fun ProjectEntity.toDomain(): Project = Project(
@@ -381,6 +495,58 @@ class RoomProjectRepository(
         keepOriginalAudio = keepOriginalAudio,
         bitrateMbps = bitrateMbps,
         outputResolution = outputResolution.name,
+        updatedAt = if (updatedAt > 0L) updatedAt else System.currentTimeMillis(),
+    )
+
+    private fun Txt2ImgConfigEntity.toDomain(): Txt2ImgConfig = Txt2ImgConfig(
+        id = id,
+        prompt = prompt,
+        negativePrompt = negativePrompt,
+        autoEnhancePrompt = autoEnhancePrompt,
+        stylePreset = runCatching { CreateStylePreset.valueOf(stylePreset) }.getOrDefault(CreateStylePreset.PHOTOREALISTIC),
+        aspectRatio = runCatching { SdAspectRatio.valueOf(aspectRatio) }.getOrDefault(SdAspectRatio.SQUARE_1_1),
+        sampler = runCatching { SdSampler.valueOf(sampler) }.getOrDefault(SdSampler.DPM_PP_2M),
+        steps = steps,
+        cfgScale = cfgScale,
+        clipSkip = clipSkip,
+        seed = seed,
+        lastSeedUsed = lastSeedUsed,
+        useLcmLora = useLcmLora,
+        lcmLoraWeight = lcmLoraWeight,
+        useCustomVae = useCustomVae,
+        enableHiResFix = enableHiResFix,
+        hiResDenoise = hiResDenoise,
+        enableAutoUpscale4k = enableAutoUpscale4k,
+        upscaleResolution = runCatching { ExportResolution.valueOf(upscaleResolution) }.getOrDefault(ExportResolution.QHD_2K),
+        enableFaceRestore = enableFaceRestore,
+        resultUri = resultUri,
+        backendUsed = backendUsed,
+        updatedAt = updatedAt,
+    )
+
+    private fun Txt2ImgConfig.toEntity(): Txt2ImgConfigEntity = Txt2ImgConfigEntity(
+        id = id,
+        prompt = prompt,
+        negativePrompt = negativePrompt,
+        autoEnhancePrompt = autoEnhancePrompt,
+        stylePreset = stylePreset.name,
+        aspectRatio = aspectRatio.name,
+        sampler = sampler.name,
+        steps = steps,
+        cfgScale = cfgScale,
+        clipSkip = clipSkip,
+        seed = seed,
+        lastSeedUsed = lastSeedUsed,
+        useLcmLora = useLcmLora,
+        lcmLoraWeight = lcmLoraWeight,
+        useCustomVae = useCustomVae,
+        enableHiResFix = enableHiResFix,
+        hiResDenoise = hiResDenoise,
+        enableAutoUpscale4k = enableAutoUpscale4k,
+        upscaleResolution = upscaleResolution.name,
+        enableFaceRestore = enableFaceRestore,
+        resultUri = resultUri,
+        backendUsed = backendUsed,
         updatedAt = if (updatedAt > 0L) updatedAt else System.currentTimeMillis(),
     )
 }

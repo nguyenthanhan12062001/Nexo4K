@@ -82,6 +82,32 @@ object NativePhotoBridge {
         useDht: Boolean,
     ): Int
 
+    private external fun nativeReleaseSdContext()
+    private external fun nativeInspectTxt2ImgAssets(modelsRootDir: String): BooleanArray
+    private external fun nativeGenerateTextToImage(
+        requestHandle: Long,
+        dstBitmap: Bitmap,
+        genWidth: Int,
+        genHeight: Int,
+        steps: Int,
+        cfgScale: Float,
+        clipSkip: Int,
+        samplerId: Int,
+        seed: Long,
+        useGpu: Boolean,
+        lowMemoryMode: Boolean,
+        enableHiResFix: Boolean,
+        hiResDenoise: Float,
+        useLcmLora: Boolean,
+        lcmLoraWeight: Float,
+        useCustomVae: Boolean,
+        prompt: String,
+        negativePrompt: String,
+        modelsRootDir: String,
+        outSeedArray: LongArray?,
+        progressListener: NativeProgressListener?,
+    ): Int
+
     private external fun nativeProcessBitmapEx(
         requestHandle: Long,
         srcBitmap: Bitmap,
@@ -380,6 +406,110 @@ object NativePhotoBridge {
                     "LibRaw decode failed (code=$code)",
                 ),
             )
+        }
+    }
+
+    data class Txt2ImgAssetStatus(
+        val hasBaseCheckpoint: Boolean = false,
+        val hasLcmLora: Boolean = false,
+        val hasCustomVae: Boolean = false,
+    )
+
+    data class Txt2ImgNativeResult(
+        val bitmap: Bitmap,
+        val resolvedSeed: Long,
+        val backendUsed: String,
+    )
+
+    fun releaseSdContext() {
+        if (isLoaded) {
+            runCatching { nativeReleaseSdContext() }
+        }
+    }
+
+    fun inspectTxt2ImgAssets(modelsRootDir: String): Txt2ImgAssetStatus {
+        if (!isLoaded || modelsRootDir.isBlank()) return Txt2ImgAssetStatus()
+        return runCatching {
+            val arr = nativeInspectTxt2ImgAssets(modelsRootDir)
+            Txt2ImgAssetStatus(
+                hasBaseCheckpoint = arr.getOrNull(0) == true,
+                hasLcmLora = arr.getOrNull(1) == true,
+                hasCustomVae = arr.getOrNull(2) == true,
+            )
+        }.getOrDefault(Txt2ImgAssetStatus())
+    }
+
+    fun generateTextToImage(
+        dstBitmap: Bitmap,
+        genWidth: Int,
+        genHeight: Int,
+        steps: Int,
+        cfgScale: Float,
+        clipSkip: Int,
+        samplerId: Int,
+        seed: Long,
+        useGpu: Boolean,
+        lowMemoryMode: Boolean,
+        enableHiResFix: Boolean,
+        hiResDenoise: Float,
+        useLcmLora: Boolean,
+        lcmLoraWeight: Float,
+        useCustomVae: Boolean,
+        prompt: String,
+        negativePrompt: String,
+        modelsRootDir: String,
+        requestHandle: Long = 0L,
+        progressListener: NativeProgressListener? = null,
+    ): Result<Txt2ImgNativeResult> {
+        if (!isLoaded) {
+            return Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.RUNTIME_UNAVAILABLE,
+                    "Native library nexo4k_native failed to load",
+                ),
+            )
+        }
+        val seedOut = LongArray(1) { seed }
+        val code = nativeGenerateTextToImage(
+            requestHandle = requestHandle,
+            dstBitmap = dstBitmap,
+            genWidth = genWidth,
+            genHeight = genHeight,
+            steps = steps,
+            cfgScale = cfgScale,
+            clipSkip = clipSkip,
+            samplerId = samplerId,
+            seed = seed,
+            useGpu = useGpu,
+            lowMemoryMode = lowMemoryMode,
+            enableHiResFix = enableHiResFix,
+            hiResDenoise = hiResDenoise,
+            useLcmLora = useLcmLora,
+            lcmLoraWeight = lcmLoraWeight,
+            useCustomVae = useCustomVae,
+            prompt = prompt,
+            negativePrompt = negativePrompt,
+            modelsRootDir = modelsRootDir,
+            outSeedArray = seedOut,
+            progressListener = progressListener,
+        )
+        return if (code == 0) {
+            Result.success(
+                Txt2ImgNativeResult(
+                    bitmap = dstBitmap,
+                    resolvedSeed = seedOut[0],
+                    backendUsed = getLastBackendUsed().ifBlank { getSdBackendLabel() },
+                ),
+            )
+        } else {
+            val err = PhotoNativeError.fromNative(code)
+            val detail = getLastBackendUsed().takeIf { it.isNotBlank() }
+            val msg = if (detail != null) {
+                "SD Txt2Img error: ${err.name} ($detail)"
+            } else {
+                "SD Txt2Img error: ${err.name}"
+            }
+            Result.failure(PhotoProcessingException(error = err, message = msg))
         }
     }
 }

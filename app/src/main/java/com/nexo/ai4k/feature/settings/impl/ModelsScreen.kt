@@ -566,6 +566,8 @@ private fun ModelPackRow(
         "face_codeformer" -> R.string.models_usecase_face_codeformer
         "pro_upscale" -> R.string.models_usecase_pro_upscale
         "dreamshaper_sd15" -> R.string.models_usecase_dreamshaper_sd15
+        "sd15_lcm_lora" -> R.string.models_usecase_sd15_lcm_lora
+        "sd15_vae" -> R.string.models_usecase_sd15_vae
         "video_rife" -> R.string.models_usecase_video_rife
         else -> null
     }

@@ -7,8 +7,8 @@
   },
   "channels": {
     "stable": {
-      "latestVersionName": "1.0.2",
-      "latestVersionCode": 3,
+      "latestVersionName": "1.1.0",
+      "latestVersionCode": 4,
       "minSupportedVersionCode": 1,
       "status": "active",
       "updatePolicy": "optional"
@@ -73,7 +73,7 @@
       "versionCode": 3,
       "channel": "stable",
       "tag": "v1.0.2",
-      "status": "draft",
+      "status": "released",
       "commit": null,
       "releaseDate": "2026-12-27",
       "minSupportedVersionCode": 1,
@@ -90,6 +90,29 @@
           "Added LibRaw 0.21.3 camera-WB RAW decoder (DNG/CR2/NEF/ARW/etc.) gated by NEXO_ENABLE_LIBRAW (defaults ON in CI).",
           "Added native hardware HEIC (.heic, API 28+) and ISO 21496-1 JPEG Ultra HDR Gainmap (Android 14+) encoders with a 3×2 export format picker.",
           "Restored direct in-app HTTPS download for Stable Diffusion 1.5 (Q4_0 .gguf, 1.57 GB) from Hugging Face."
+        ]
+      }
+    },
+    {
+      "versionName": "1.1.0",
+      "versionCode": 4,
+      "channel": "stable",
+      "tag": "v1.1.0",
+      "status": "draft",
+      "commit": null,
+      "releaseDate": "2026-12-27",
+      "minSupportedVersionCode": 1,
+      "updateRequired": false,
+      "releaseNotes": {
+        "vi": [
+          "Ra mắt màn hình Tạo ảnh AI hoàn toàn offline (Txt2Img → 4K Studio) qua stable-diffusion.cpp với tab điều hướng thứ 5.",
+          "Hỗ trợ gợi ý prompt tự động, 5 phong cách, 4 tỷ lệ khung hình, chế độ Nhanh LCM-LoRA (4–8 bước) và Chất lượng cao (DPM++ 2M).",
+          "Tích hợp VAE rời (ft-mse-840000), Hi-Res Fix 1.5×, giải phóng VRAM/RAM tự động trước khi nâng cấp 2K/4K (Real-ESRGAN + CodeFormer ONNX) và lưu lịch sử tạo ảnh vào Room v4."
+        ],
+        "en": [
+          "Launched dedicated offline Create AI (Txt2Img → 4K Studio) screen powered by stable-diffusion.cpp with a 5th bottom navigation tab.",
+          "Added auto-enhanced prompts, 5 style presets, 4 aspect ratios, Fast LCM-LoRA mode (4–8 steps), and High Quality mode (DPM++ 2M).",
+          "Added external VAE (ft-mse-840000), Hi-Res Fix 1.5×, low-RAM context handoff before 2K/4K Real-ESRGAN + CodeFormer ONNX post-processing, and Room v4 creation history."
         ]
       }
     }

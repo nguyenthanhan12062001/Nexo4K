@@ -2,7 +2,7 @@
     <string name="app_name">Nexo4K</string>
     <string name="app_subtitle">AI Photo &amp; Video Enhancer (Offline)</string>
     <string name="app_author">Nguyen Thanh An</string>
-    <string name="app_version_value">1.0.1</string>
+    <string name="app_version_value">1.1.0</string>
     <string name="app_slogan">With Nexo4K, keep your finest moments forever!</string>
     <string name="app_android_req">Android 13+</string>
 
@@ -28,6 +28,7 @@
 
     <!-- Bottom Nav -->
     <string name="nav_projects">Projects</string>
+    <string name="nav_create">Create</string>
     <string name="nav_photo">Photo Studio</string>
     <string name="nav_video">Video Studio</string>
     <string name="nav_settings">Settings</string>
@@ -202,6 +203,8 @@
     <string name="models_usecase_face_codeformer">Portraits &amp; old photos (~250 MB): CodeFormer + YuNet via ONNX Runtime Mobile (falls back to FaceDetector/C++20 if missing)</string>
     <string name="models_usecase_pro_upscale">Advanced (~80 MB): fine textures, architecture, crisp detail</string>
     <string name="models_usecase_dreamshaper_sd15">Primary Recreate detail model (~1.57 GB): Stable Diffusion 1.5 (direct Q4_0 .gguf download, or import .safetensors / .ckpt)</string>
+    <string name="models_usecase_sd15_lcm_lora">3× faster Txt2Img (~130 MB): generate crisp images in 4–8 steps.</string>
+    <string name="models_usecase_sd15_vae">Optional (~318 MB): improves skin tones and fine micro-detail for SD 1.5.</string>
     <string name="models_usecase_video_rife">Video Studio (~20 MB): 30fps → 60fps frame interpolation</string>
     <string name="models_note_manual_import">Tap “Download” to fetch directly from Hugging Face in-app, or “Import” if you already have files locally.</string>
     <string name="models_download_action">Download</string>
@@ -342,4 +345,72 @@
     <string name="settings_benchmark_cta">Run C++20 micro-benchmark</string>
     <string name="settings_benchmark_running">Benchmarking…</string>
     <string name="settings_benchmark_result_fmt">Re-run benchmark (Last: %1$s MP/s)</string>
+
+    <!-- Create Studio (Txt2Img) -->
+    <string name="create_title">Create AI</string>
+    <string name="create_missing_sd15_title">Stable Diffusion 1.5 Required</string>
+    <string name="create_missing_sd15_notice">SD 1.5 weights (.gguf / .safetensors / .ckpt) are missing. Tap to download or import (~1.57 GB).</string>
+    <string name="create_open_models_cta">Open Models</string>
+    <string name="create_asset_sd15">SD 1.5</string>
+    <string name="create_asset_lcm">LCM-LoRA</string>
+    <string name="create_asset_vae">VAE</string>
+    <string name="create_asset_sr">4K ESRGAN</string>
+    <string name="create_prompt_label">Image Prompt</string>
+    <string name="create_prompt_hint">e.g. cybernetic lotus temple at golden sunrise, atmospheric mist…</string>
+    <string name="create_auto_enhance">Auto-enhance prompt</string>
+    <string name="create_negative_label">Negative Prompt</string>
+    <string name="create_ideas_label">Quick ideas</string>
+    <string name="create_idea_1_label">Halong Sunrise</string>
+    <string name="create_idea_1_prompt">Ha Long Bay limestone islands at golden sunrise, emerald calm water, mist, photorealistic, 8k</string>
+    <string name="create_idea_2_label">Cyberpunk Saigon</string>
+    <string name="create_idea_2_prompt">futuristic neon cyberpunk street market at night in rain, glowing reflections, volumetric fog</string>
+    <string name="create_idea_3_label">Studio Portrait</string>
+    <string name="create_idea_3_prompt">close-up portrait of a young woman in traditional silk dress, soft studio light, sparkling eyes</string>
+    <string name="create_idea_4_label">Sakura Shrine</string>
+    <string name="create_idea_4_prompt">ancient mountain shrine surrounded by cherry blossoms under starry twilight sky, anime key visual</string>
+    <string name="create_style_title">Style Preset</string>
+    <string name="create_style_photo">Photoreal</string>
+    <string name="create_style_anime">Anime</string>
+    <string name="create_style_concept">Concept Art</string>
+    <string name="create_style_portrait">Portrait</string>
+    <string name="create_style_cinema">Cinematic</string>
+    <string name="create_ratio_title">Aspect Ratio</string>
+    <string name="create_speed_title">Generation Mode</string>
+    <string name="create_mode_fast_lcm">Fast (LCM)</string>
+    <string name="create_mode_fast_sub">4–8 steps</string>
+    <string name="create_mode_fast_fallback_sub">12 steps</string>
+    <string name="create_mode_quality">High Quality</string>
+    <string name="create_mode_quality_sub">18 steps DPM++</string>
+    <string name="create_lcm_missing_hint">LCM-LoRA (~130 MB) not installed — using 12 balanced steps. Download it in Models.</string>
+    <string name="create_advanced_title">Advanced Settings</string>
+    <string name="create_sampler_label">Sampler</string>
+    <string name="create_steps_fmt">Steps: %1$d</string>
+    <string name="create_cfg_fmt">CFG Scale: %1$s</string>
+    <string name="create_clip_skip_label">CLIP Skip</string>
+    <string name="create_seed_label">Seed (-1 = random)</string>
+    <string name="create_seed_random">Random</string>
+    <string name="create_seed_lock_last">Use last seed</string>
+    <string name="create_toggle_vae">Use external VAE (ft-mse-840000)</string>
+    <string name="create_toggle_hires">Hi-Res Fix 1.5× (sharper details)</string>
+    <string name="create_hires_denoise_fmt">Hi-Res denoise: %1$s</string>
+    <string name="create_toggle_upscale4k">Auto Upscale 2K / 4K (Real-ESRGAN)</string>
+    <string name="create_toggle_face_restore">Face Restore (CodeFormer ONNX)</string>
+    <string name="create_generate_cta">Generate Image</string>
+    <string name="create_generating_cta">Generating…</string>
+    <string name="create_cancel_cta">Cancel</string>
+    <string name="create_prompt_required_msg">Please enter a prompt first.</string>
+    <string name="create_stage_loading_model">Loading SD 1.5 model…</string>
+    <string name="create_stage_sampling_fmt">Denoising step %1$d / %2$d</string>
+    <string name="create_stage_upscale_4k">Upscaling 2K/4K (Real-ESRGAN + AgX)</string>
+    <string name="create_done_toast">Image generated!</string>
+    <string name="create_result_title">Generated Result</string>
+    <string name="create_seed_badge_fmt">Seed: %1$d</string>
+    <string name="create_action_save">Save</string>
+    <string name="create_action_share">Share</string>
+    <string name="create_action_variation">Variation</string>
+    <string name="create_action_photo_studio">Open Photo Studio</string>
+    <string name="create_history_title">Recent Creations</string>
+    <string name="cd_create_result_image">Offline AI generated image</string>
+    <string name="cd_clear_prompt">Clear prompt</string>
+    <string name="cd_delete_history">Delete from history</string>
 </resources>
