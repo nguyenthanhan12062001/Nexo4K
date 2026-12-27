@@ -85,7 +85,10 @@ FetchContent_Declare(
     GIT_SHALLOW TRUE
     GIT_SUBMODULES "ggml"
 )
-FetchContent_MakeAvailable(stablediffusion)
+FetchContent_GetProperties(stablediffusion)
+if(NOT stablediffusion_POPULATED)
+    FetchContent_Populate(stablediffusion)
+endif()
 
 # Ensure Android Vulkan-Hpp dynamic dispatcher resolves device-level & Features2/Properties2 pointers cleanly
 if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
@@ -105,6 +108,52 @@ if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-v
         message(STATUS "Nexo4K: Patched ggml-vulkan.cpp for Android VULKAN_HPP_DEFAULT_DISPATCHER")
     endif()
 endif()
+
+# Keep minSdk = 24: Bionic exposes posix_spawn* functions only at __ANDROID_API__ >= 28.
+# Patch stable-diffusion.cpp's unused desktop ffmpeg subprocess helper before compiling.
+set(_sd_ffmpeg_src "${stablediffusion_SOURCE_DIR}/src/dgl/ops/ffmpeg_process.cpp")
+if(ANDROID AND EXISTS "${_sd_ffmpeg_src}")
+    file(READ "${_sd_ffmpeg_src}" _sd_ffmpeg_orig)
+    if(NOT _sd_ffmpeg_orig MATCHES "Nexo4K Android API < 28 posix_spawn shim")
+        set(_nexo_spawn_shim
+"#if defined(__ANDROID__) && (__ANDROID_API__ < 28)
+// Nexo4K Android API < 28 posix_spawn shim (ffmpeg subprocess is unused on Android)
+#include <errno.h>
+#include <sys/types.h>
+static inline int posix_spawn_file_actions_init(posix_spawn_file_actions_t*) { return ENOSYS; }
+static inline int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t*) { return 0; }
+static inline int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t*, int, int) { return ENOSYS; }
+static inline int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t*, int) { return ENOSYS; }
+static inline int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t*, int, const char*, int, mode_t) { return ENOSYS; }
+static inline int posix_spawn(
+    pid_t*,
+    const char*,
+    const posix_spawn_file_actions_t*,
+    const posix_spawnattr_t*,
+    char* const[],
+    char* const[]) { return ENOSYS; }
+static inline int posix_spawnp(
+    pid_t*,
+    const char*,
+    const posix_spawn_file_actions_t*,
+    const posix_spawnattr_t*,
+    char* const[],
+    char* const[]) { return ENOSYS; }
+#endif")
+        string(REGEX REPLACE
+            "(#include[ \t]*<spawn\\.h>[^\r\n]*)"
+            "\\1\n${_nexo_spawn_shim}"
+            _sd_ffmpeg_patched "${_sd_ffmpeg_orig}")
+        if(NOT _sd_ffmpeg_orig STREQUAL _sd_ffmpeg_patched)
+            file(WRITE "${_sd_ffmpeg_src}" "${_sd_ffmpeg_patched}")
+            message(STATUS "Nexo4K: Patched src/dgl/ops/ffmpeg_process.cpp with Android API < 28 posix_spawn shim")
+        else()
+            message(WARNING "Nexo4K: Could not locate #include <spawn.h> in ${_sd_ffmpeg_src}")
+        endif()
+    endif()
+endif()
+
+add_subdirectory("${stablediffusion_SOURCE_DIR}" "${stablediffusion_BINARY_DIR}")
 
 # Optional prebuilt Tencent/ncnn Android Vulkan FP16 for Real-ESRGAN super-resolution
 set(NEXO_HAVE_NCNN OFF)
