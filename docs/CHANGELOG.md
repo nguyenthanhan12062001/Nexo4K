@@ -21,7 +21,7 @@
 - Added minimal .env.example template required by the Secrets Gradle Plugin during :app configuration.
 
 
-## 1.1.0 (code 4) — STABLE [released]
+## 1.1.0 (code 4) — STABLE [draft]
 - **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.0` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt

@@ -491,7 +491,7 @@ fun CreateAdvancedSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val resChoices = listOf(
-                    ExportResolution.FHD_1080 to "1080p",
+                    ExportResolution.P1024 to "1024px",
                     ExportResolution.QHD_2K to "2K",
                     ExportResolution.UHD_4K to "4K",
                 )

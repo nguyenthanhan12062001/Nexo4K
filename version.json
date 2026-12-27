@@ -98,7 +98,7 @@
       "versionCode": 4,
       "channel": "stable",
       "tag": "v1.1.0",
-      "status": "released",
+      "status": "draft",
       "commit": null,
       "releaseDate": "2026-12-27",
       "minSupportedVersionCode": 1,

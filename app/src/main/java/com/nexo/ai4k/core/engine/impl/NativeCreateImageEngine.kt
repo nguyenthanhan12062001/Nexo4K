@@ -381,7 +381,7 @@ class NativeCreateImageEngine(
     ): Int {
         val rawTarget = when (requested) {
             ExportResolution.ORIGINAL -> 1024
-            ExportResolution.FHD_1080 -> 1280
+            ExportResolution.P1024 -> 1024
             ExportResolution.QHD_2K -> 2048
             ExportResolution.UHD_4K -> 3840
             ExportResolution.UHD_8K, ExportResolution.UHD_12K -> 4096
