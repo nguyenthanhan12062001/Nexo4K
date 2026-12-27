@@ -151,15 +151,19 @@ ErrorCode runNcnnSuperResolution(
             ncnn::Mat outMat;
             ncnn::Extractor ex = gSrCache.net->create_extractor();
             ex.input(inBlob, inMat);
-            if (ex.extract(outBlob, outMat) != 0 || outMat.empty()) {
-                SR_LOGE("NCNN extractor failed on tile (%d,%d)", tx, ty);
-                return ErrorCode::kInternalError;
-            }
-
             const int32_t cropX = (x0 - px0) * scale;
             const int32_t cropY = (y0 - py0) * scale;
             const int32_t outTileW = tw * scale;
             const int32_t outTileH = th * scale;
+            if (ex.extract(outBlob, outMat) != 0 ||
+                outMat.empty() ||
+                outMat.c < 3 ||
+                outMat.w < (cropX + outTileW) ||
+                outMat.h < (cropY + outTileH)) {
+                SR_LOGE("NCNN extractor failed on tile (%d,%d)", tx, ty);
+                return ErrorCode::kInternalError;
+            }
+
             const float* outR = outMat.channel(0);
             const float* outG = outMat.channel(1);
             const float* outB = outMat.channel(2);

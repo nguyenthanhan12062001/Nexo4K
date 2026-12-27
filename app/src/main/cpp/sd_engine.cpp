@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -33,11 +34,14 @@ struct SdContextCache {
 };
 
 struct ProgressBridgeState {
+    sd_ctx_t* ctx = nullptr;
+    const CancelCheck* isCancelled = nullptr;
     const std::function<void(int32_t, int32_t)>* callback = nullptr;
     int32_t fallbackTotal = 16;
 };
 
 std::mutex gSdMutex;
+std::once_flag gSdLogOnce;
 SdContextCache gSdCache;
 
 void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) {
@@ -48,48 +52,48 @@ void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) 
     __android_log_print(prio, SD_LOG_TAG, "%s", text);
 }
 
-void sdProgressBridge(int step, int steps, float /* time */, void* data) {
+void sdProgressBridge(const sd_generation_progress_t* progress, void* data) {
     auto* state = static_cast<ProgressBridgeState*>(data);
-    if (!state || !state->callback || !(*state->callback)) return;
-    const int32_t safeTotal = steps > 0 ? steps : state->fallbackTotal;
-    const int32_t safeStep = std::clamp(step, 0, safeTotal);
+    if (!progress || !state) return;
+    if (state->ctx && state->isCancelled && (*state->isCancelled) && (*state->isCancelled)()) {
+        sd_cancel_generation(state->ctx, SD_CANCEL_ALL);
+    }
+    if (!state->callback || !(*state->callback)) return;
+    if (progress->stage && std::strcmp(progress->stage, "sampling") != 0) {
+        return;
+    }
+    const int32_t safeTotal = progress->total > 0
+        ? static_cast<int32_t>(std::min<int64_t>(progress->total, 1000000))
+        : state->fallbackTotal;
+    const int32_t safeStep = std::clamp(
+        static_cast<int32_t>(std::clamp<int64_t>(progress->completed, 0, safeTotal)),
+        0,
+        safeTotal);
     (*state->callback)(safeStep, safeTotal);
 }
 
-// Helper for optional option keys across stable-diffusion.cpp master snapshots.
-inline void trySetBool(sd_ctx_opt_t* opt, const char* key, bool value) noexcept {
+// Single sd_opt_t* helpers (sd_ctx_opt_t and sd_img_gen_opt_t are aliases of sd_opt_t).
+inline void trySetBool(sd_opt_t* opt, const char* key, bool value) noexcept {
     if (sd_opt_set_bool(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional ctx bool key '%s' skipped", key);
+        SD_LOGI("Optional bool key '%s' skipped", key);
     }
 }
 
-inline void trySetBool(sd_img_gen_opt_t* opt, const char* key, bool value) noexcept {
-    if (sd_opt_set_bool(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional gen bool key '%s' skipped", key);
-    }
-}
-
-inline void trySetString(sd_ctx_opt_t* opt, const char* key, const char* value) noexcept {
+inline void trySetString(sd_opt_t* opt, const char* key, const char* value) noexcept {
     if (sd_opt_set_string(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional ctx string key '%s' skipped", key);
+        SD_LOGI("Optional string key '%s' skipped", key);
     }
 }
 
-inline void trySetString(sd_img_gen_opt_t* opt, const char* key, const char* value) noexcept {
-    if (sd_opt_set_string(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional gen string key '%s' skipped", key);
-    }
-}
-
-inline void trySetInt(sd_img_gen_opt_t* opt, const char* key, int64_t value) noexcept {
+inline void trySetInt(sd_opt_t* opt, const char* key, int64_t value) noexcept {
     if (sd_opt_set_int(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional gen int key '%s' skipped", key);
+        SD_LOGI("Optional int key '%s' skipped", key);
     }
 }
 
-inline void trySetFloat(sd_img_gen_opt_t* opt, const char* key, double value) noexcept {
+inline void trySetFloat(sd_opt_t* opt, const char* key, double value) noexcept {
     if (sd_opt_set_float(opt, key, value) != SD_STATUS_OK) {
-        SD_LOGI("Optional gen float key '%s' skipped", key);
+        SD_LOGI("Optional float key '%s' skipped", key);
     }
 }
 
@@ -132,14 +136,18 @@ void resizeToRgbU8(const ImageBuffer& src, int32_t dstW, int32_t dstH, std::vect
     }
 }
 
-bool unpackRgbU8ToLinear(const uint8_t* rgb, int32_t w, int32_t h, ImageBuffer& dst) {
+bool unpackTensorU8ToLinear(
+    const uint8_t* pixels, int32_t channels, int32_t w, int32_t h, ImageBuffer& dst) {
+    if (!pixels || channels < 3 || w <= 0 || h <= 0) return false;
     if (!dst.allocate(w, h)) return false;
     const size_t n = dst.pixelCount();
+    const size_t stride = static_cast<size_t>(channels);
     for (size_t i = 0; i < n; ++i) {
-        dst.r[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 0]);
-        dst.g[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 1]);
-        dst.b[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 2]);
-        dst.a[i] = 255u;
+        const size_t base = i * stride;
+        dst.r[i] = color_lut::srgbByteToLinear(pixels[base + 0]);
+        dst.g[i] = color_lut::srgbByteToLinear(pixels[base + 1]);
+        dst.b[i] = color_lut::srgbByteToLinear(pixels[base + 2]);
+        dst.a[i] = channels >= 4 ? pixels[base + 3] : 255u;
     }
     return true;
 }
@@ -172,7 +180,9 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
         gSdCache = SdContextCache{};
     }
 
-    sd_set_log_callback(sdLogBridge, nullptr);
+    std::call_once(gSdLogOnce, []() {
+        sd_set_log_callback(sdLogBridge, nullptr, false);
+    });
 
     sd_ctx_opt_t* ctxOpt = sd_ctx_opt_create();
     if (!ctxOpt) {
@@ -182,8 +192,9 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
 
     if (sd_opt_set_string(ctxOpt, "model_path", req.modelPath.c_str()) != SD_STATUS_OK ||
         sd_opt_set_int(ctxOpt, "n_threads", std::clamp(req.threads, 1, 8)) != SD_STATUS_OK) {
+        const char* err = sd_get_last_error();
         sd_opt_free(ctxOpt);
-        if (outError) *outError = sd_get_last_error() ? sd_get_last_error() : "Failed to set SD context options";
+        if (outError) *outError = err ? err : "Failed to set SD context options";
         return false;
     }
 
@@ -195,12 +206,9 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     }
     if (!effectiveControlNet.empty()) {
         trySetString(ctxOpt, "control_net_path", effectiveControlNet.c_str());
-        trySetBool(ctxOpt, "keep_control_net_cpu", req.lowMemoryMode || !req.useGpu);
     }
     if (req.lowMemoryMode || !req.useGpu) {
-        trySetBool(ctxOpt, "offload_params_to_cpu", true);
-        trySetBool(ctxOpt, "keep_clip_on_cpu", true);
-        trySetBool(ctxOpt, "keep_vae_on_cpu", true);
+        trySetString(ctxOpt, "segmented_compute", "on");
     }
 
 #ifdef NEXO_SD_VULKAN
@@ -325,22 +333,30 @@ ErrorCode runStableDiffusionImg2Img(
     }
     sd_tensor_free(initTensor);
     if (setInitStatus != SD_STATUS_OK) {
-        sd_opt_free(imgOpt);
         const char* err = sd_get_last_error();
+        sd_opt_free(imgOpt);
         if (outError) *outError = err ? err : "Failed to bind init_image tensor for Img2Img";
         return ErrorCode::kInternalError;
     }
 
+    sd_cancel_generation(gSdCache.ctx, SD_CANCEL_RESET);
     ProgressBridgeState progressState{
-        .callback = onStepProgress ? &onStepProgress : nullptr,
-        .fallbackTotal = steps,
+        gSdCache.ctx,
+        isCancelled ? &isCancelled : nullptr,
+        onStepProgress ? &onStepProgress : nullptr,
+        steps,
     };
-    sd_set_progress_callback(sdProgressBridge, &progressState);
+    sd_ctx_set_progress_callback(gSdCache.ctx, sdProgressBridge, &progressState, nullptr);
 
     sd_result_t* result = nullptr;
     const sd_status_t genStatus = sd_generate_image(gSdCache.ctx, imgOpt, &result);
-    sd_set_progress_callback(nullptr, nullptr);
+    sd_ctx_set_progress_callback(gSdCache.ctx, nullptr, nullptr, nullptr);
     sd_opt_free(imgOpt);
+
+    if (genStatus == SD_STATUS_CANCELLED) {
+        if (result) sd_result_free(result);
+        return ErrorCode::kCancelled;
+    }
 
     if (genStatus != SD_STATUS_OK || !result || sd_result_get_image_count(result) == 0) {
         const char* err = sd_get_last_error();
@@ -351,14 +367,34 @@ ErrorCode runStableDiffusionImg2Img(
     }
 
     const sd_tensor_t* outTensor = sd_result_get_image(result, 0);
-    const uint8_t* outPixels = outTensor ? static_cast<const uint8_t*>(sd_tensor_data(outTensor)) : nullptr;
-    if (!outPixels) {
+    if (!outTensor ||
+        sd_tensor_type(outTensor) != SD_TENSOR_U8 ||
+        sd_tensor_rank(outTensor) != 3) {
         sd_result_free(result);
-        if (outError) *outError = "SD output tensor buffer is null";
+        if (outError) *outError = "SD output tensor has invalid type or rank";
         return ErrorCode::kInternalError;
     }
 
-    if (!unpackRgbU8ToLinear(outPixels, sdW, sdH, dst)) {
+    const int64_t outC = sd_tensor_dim(outTensor, 0);
+    const int64_t outW = sd_tensor_dim(outTensor, 1);
+    const int64_t outH = sd_tensor_dim(outTensor, 2);
+    const size_t outBytes = sd_tensor_byte_size(outTensor);
+    const uint8_t* outPixels = static_cast<const uint8_t*>(sd_tensor_data(outTensor));
+    const size_t expectedBytes = (outC >= 3 && outW > 0 && outH > 0)
+        ? static_cast<size_t>(outC) * static_cast<size_t>(outW) * static_cast<size_t>(outH)
+        : 0u;
+    if (!outPixels || expectedBytes == 0 || outBytes < expectedBytes) {
+        sd_result_free(result);
+        if (outError) *outError = "SD output tensor buffer is null or truncated";
+        return ErrorCode::kInternalError;
+    }
+
+    if (!unpackTensorU8ToLinear(
+            outPixels,
+            static_cast<int32_t>(outC),
+            static_cast<int32_t>(outW),
+            static_cast<int32_t>(outH),
+            dst)) {
         sd_result_free(result);
         if (outError) *outError = "Out of memory allocating SD output buffer";
         return ErrorCode::kOutOfMemory;

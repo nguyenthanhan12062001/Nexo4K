@@ -171,6 +171,17 @@ if(NEXO_ENABLE_NCNN AND ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID
         set(ncnn_DIR "${_NEXO_NCNN_CMAKE_DIR}" CACHE PATH "" FORCE)
         find_package(ncnn QUIET)
         if(ncnn_FOUND)
+            # Prebuilt Tencent/ncnn Android archives set INTERFACE_COMPILE_OPTIONS "-fno-rtti;-fno-exceptions"
+            # which overrides consumer target flags and breaks try/catch/throw in nexo4k_native & LibRaw.
+            foreach(_ncnn_tgt IN ITEMS ncnn glslang SPIRV OGLCompiler OSDependent GenericCodeGen MachineIndependent)
+                if(TARGET ${_ncnn_tgt})
+                    get_target_property(_ncnn_iface_opts ${_ncnn_tgt} INTERFACE_COMPILE_OPTIONS)
+                    if(_ncnn_iface_opts)
+                        list(REMOVE_ITEM _ncnn_iface_opts "-fno-exceptions" "-fno-rtti")
+                        set_target_properties(${_ncnn_tgt} PROPERTIES INTERFACE_COMPILE_OPTIONS "${_ncnn_iface_opts}")
+                    endif()
+                endif()
+            endforeach()
             set(NEXO_HAVE_NCNN ON)
             message(STATUS "Nexo4K: ncnn Vulkan enabled (${ncnn_DIR})")
         endif()
@@ -216,7 +227,10 @@ if(NEXO_ENABLE_LIBRAW AND ANDROID)
         if(EXISTS "${libraw_cmake_SOURCE_DIR}/cmake")
             file(COPY "${libraw_cmake_SOURCE_DIR}/cmake" DESTINATION "${libraw_src_SOURCE_DIR}")
         endif()
+        # LibRaw 0.21.x uses legacy C++14 constructs & requires exceptions + LIBRAW_OWN_SWAB on Android API < 28
+        set(CMAKE_CXX_STANDARD 14)
         add_subdirectory("${libraw_src_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/libraw_build" EXCLUDE_FROM_ALL)
+        set(CMAKE_CXX_STANDARD 20)
         if(TARGET raw_r)
             set(_NEXO_LIBRAW_TARGET raw_r)
             set(NEXO_HAVE_LIBRAW ON)
@@ -224,7 +238,11 @@ if(NEXO_ENABLE_LIBRAW AND ANDROID)
             set(_NEXO_LIBRAW_TARGET raw)
             set(NEXO_HAVE_LIBRAW ON)
         endif()
-        if(NEXO_HAVE_LIBRAW)
+        if(NEXO_HAVE_LIBRAW AND _NEXO_LIBRAW_TARGET)
+            target_compile_definitions(${_NEXO_LIBRAW_TARGET} PRIVATE LIBRAW_OWN_SWAB)
+            target_compile_options(${_NEXO_LIBRAW_TARGET} PRIVATE
+                $<$<COMPILE_LANGUAGE:CXX>:-fexceptions -frtti -Wno-register>
+            )
             message(STATUS "Nexo4K: LibRaw 0.21.3 enabled (target=${_NEXO_LIBRAW_TARGET})")
         endif()
     else()
@@ -278,6 +296,8 @@ add_library(
     ${_NEXO_SHADER_DEPS}
 )
 
+target_compile_features(nexo4k_native PRIVATE cxx_std_20)
+
 # Enable hardware FMA contraction (-ffp-contract=fast) without sacrificing IEEE NaN/Inf safety
 target_compile_options(
     nexo4k_native
@@ -285,6 +305,7 @@ target_compile_options(
     -O3
     -ffp-contract=fast
     -fno-math-errno
+    $<$<COMPILE_LANGUAGE:CXX>:-fexceptions -frtti -Wno-register>
     -Wall
     -Wextra
 )

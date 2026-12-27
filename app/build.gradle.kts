@@ -31,8 +31,8 @@ android {
 
     externalNativeBuild {
       cmake {
-        arguments("-DANDROID_STL=c++_shared")
-        cppFlags("-std=c++20")
+        arguments("-DANDROID_STL=c++_shared", "-DANDROID_CPP_FEATURES=exceptions rtti")
+        cppFlags("-fexceptions -frtti")
       }
     }
   }
