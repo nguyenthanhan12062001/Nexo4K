@@ -2,7 +2,7 @@
 
 > Chỉ chứa các bản phát hành kênh **Stable**. Nguồn: `version.json` + Git tags.
 
-## 1.1.1 (code 5) — STABLE [draft]
+## 1.1.1 (code 5) — STABLE [released]
 - **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.1` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt

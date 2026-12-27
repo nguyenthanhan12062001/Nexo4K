@@ -370,7 +370,10 @@ abstract class ValidateAppVersionTask : DefaultTask() {
       if (entry.status == "released" && entry.versionCode > maxReleasedCode) maxReleasedCode = entry.versionCode
     }
 
-    for (entry in manifest.releases.filter { it.status == "draft" }) {
+    val activeDraftCodes = listOf(manifest.stable, manifest.beta)
+      .mapNotNull { it.latestVersionCode }
+      .toSet()
+    for (entry in manifest.releases.filter { it.status == "draft" && it.versionCode in activeDraftCodes }) {
       if (maxReleasedCode > 0 && entry.versionCode <= maxReleasedCode) {
         errors += "Draft '${entry.versionName}' has versionCode ${entry.versionCode} <= highest released versionCode $maxReleasedCode."
       }

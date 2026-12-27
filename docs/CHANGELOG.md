@@ -7,7 +7,7 @@
 
 # Kênh Stable
 
-## 1.1.1 (code 5) — STABLE [draft]
+## 1.1.1 (code 5) — STABLE [released]
 - **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.1` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt
