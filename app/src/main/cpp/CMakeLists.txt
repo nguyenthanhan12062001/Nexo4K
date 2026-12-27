@@ -167,6 +167,22 @@ if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-v
         set(_nexo_diag_status "already-present")
     endif()
 
+    # 4. Redirect compute pipeline creation failures from std::cerr (/dev/null on Android)
+    #    to GGML_LOG_ERROR so logcat shows the exact shader name that failed to link.
+    set(_nexo_pipe_err_status "UNMATCHED")
+    if(sd_vulkan_patched MATCHES "Nexo4K-VK pipe_err")
+        set(_nexo_pipe_err_status "already-present")
+    else()
+        set(_nexo_pipe_before "${sd_vulkan_patched}")
+        string(REPLACE
+            "std::cerr << \"ggml_vulkan: compute pipeline creation failed for \" << pipeline->name << \": \" << e.what() << std::endl;"
+            "GGML_LOG_ERROR(\"Nexo4K-VK pipe_err: compute pipeline creation failed for %s: %s\\n\", pipeline->name.c_str(), e.what());"
+            sd_vulkan_patched "${sd_vulkan_patched}")
+        if(NOT _nexo_pipe_before STREQUAL sd_vulkan_patched)
+            set(_nexo_pipe_err_status "patched")
+        endif()
+    endif()
+
     set(_nexo_wrote_patch "no")
     if(NOT sd_vulkan_orig STREQUAL sd_vulkan_patched)
         file(WRITE "${sd_vulkan_src}" "${sd_vulkan_patched}")
@@ -174,7 +190,7 @@ if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-v
     endif()
 
     # Emit as WARNING so Gradle always surfaces this summary in normal GitHub Actions logs.
-    message(WARNING "Nexo4K-VK [${ANDROID_ABI}]: vk11_fns_patched=${_nexo_vk11_patched}, dev_init=${_nexo_dev_init_status}, diag=${_nexo_diag_status}, wrote_file=${_nexo_wrote_patch}")
+    message(WARNING "Nexo4K-VK [${ANDROID_ABI}]: vk11_fns_patched=${_nexo_vk11_patched}, dev_init=${_nexo_dev_init_status}, diag=${_nexo_diag_status}, pipe_err=${_nexo_pipe_err_status}, wrote_file=${_nexo_wrote_patch}")
 endif()
 
 # Keep minSdk = 24: Bionic exposes posix_spawn* functions only at __ANDROID_API__ >= 28.

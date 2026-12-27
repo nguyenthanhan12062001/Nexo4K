@@ -4,6 +4,7 @@
 #include <stable-diffusion.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -43,10 +44,17 @@ struct ProgressBridgeState {
 
 std::mutex gSdMutex;
 std::once_flag gSdLogOnce;
+std::atomic<bool> gVulkanFaulted{false};
 SdContextCache gSdCache;
 
 void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) {
     if (!text) return;
+    if (std::strstr(text, "ErrorDeviceLost") != nullptr ||
+        std::strstr(text, "device lost") != nullptr ||
+        std::strstr(text, "createComputePipeline") != nullptr ||
+        std::strstr(text, "Failed to link shaders") != nullptr) {
+        gVulkanFaulted.store(true);
+    }
     const int prio = (level == SD_LOG_ERROR) ? ANDROID_LOG_ERROR
                    : (level == SD_LOG_WARN) ? ANDROID_LOG_WARN
                                             : ANDROID_LOG_INFO;
@@ -172,6 +180,7 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     const std::string effectiveControlNet = (req.preserveLayout && !req.controlNetPath.empty())
         ? req.controlNetPath
         : std::string();
+    const bool effectiveUseGpu = req.useGpu && !gVulkanFaulted.load();
     const bool hit = gSdCache.ctx != nullptr &&
                      gSdCache.modelPath == req.modelPath &&
                      gSdCache.vaePath == effectiveVae &&
@@ -180,7 +189,7 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
                      gSdCache.inode == inode &&
                      gSdCache.mtimeSec == mtimeSec &&
                      gSdCache.fileSize == fsize &&
-                     gSdCache.useGpu == req.useGpu &&
+                     gSdCache.useGpu == effectiveUseGpu &&
                      gSdCache.lowMemoryMode == req.lowMemoryMode;
     if (hit) return true;
 
@@ -209,7 +218,7 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
 
     // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
     trySetBool(ctxOpt, "enable_mmap", true);
-    if (req.useGpu) {
+    if (effectiveUseGpu) {
         trySetBool(ctxOpt, "diffusion_flash_attn", true);
     }
     if (!effectiveVae.empty()) {
@@ -223,20 +232,20 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     if (!effectiveControlNet.empty()) {
         trySetString(ctxOpt, "control_net_path", effectiveControlNet.c_str());
     }
-    if (req.lowMemoryMode || !req.useGpu) {
+    if (req.lowMemoryMode || !effectiveUseGpu) {
         trySetString(ctxOpt, "segmented_compute", "on");
     }
-    if (!req.useGpu) {
+    if (!effectiveUseGpu) {
         trySetString(ctxOpt, "backend", "cpu");
         trySetString(ctxOpt, "params_backend", "cpu");
     }
 
 #ifdef NEXO_SD_VULKAN
-    trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "auto");
+    trySetString(ctxOpt, "attn_type", effectiveUseGpu ? "flash" : "auto");
 #endif
 
     SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, backend=%s, lowMem=%d, vae=%d, cn=%d, taesd=%d)",
-            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.useGpu ? "auto" : "cpu",
+            req.modelPath.c_str(), req.threads, effectiveUseGpu ? 1 : 0, effectiveUseGpu ? "auto" : "cpu",
             req.lowMemoryMode ? 1 : 0, effectiveVae.empty() ? 0 : 1,
             effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
 
@@ -259,7 +268,7 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     gSdCache.inode = inode;
     gSdCache.mtimeSec = mtimeSec;
     gSdCache.fileSize = fsize;
-    gSdCache.useGpu = req.useGpu;
+    gSdCache.useGpu = effectiveUseGpu;
     gSdCache.lowMemoryMode = req.lowMemoryMode;
     return true;
 }
@@ -301,10 +310,19 @@ ErrorCode runStableDiffusionGenerate(
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
 
     std::lock_guard<std::mutex> lock(gSdMutex);
-    if (!ensureContextLocked(req, outError)) {
-        return ErrorCode::kInternalError;
-    }
-    if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!ensureContextLocked(req, outError)) {
+            if (attempt == 0 && req.useGpu && gVulkanFaulted.load()) {
+                if (gSdCache.ctx != nullptr) {
+                    sd_ctx_free(gSdCache.ctx);
+                    gSdCache = SdContextCache{};
+                }
+                SD_LOGE("Vulkan context init failed; latching CPU NEON fallback and retrying once");
+                continue;
+            }
+            return ErrorCode::kInternalError;
+        }
+        if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
 
     const bool hasInit = (initSrc != nullptr && initSrc->width > 0 && initSrc->height > 0);
     const int32_t maxGrid = req.lowMemoryMode ? 576 : 768;
@@ -447,6 +465,12 @@ ErrorCode runStableDiffusionGenerate(
         const char* err = sd_get_last_error();
         SD_LOGE("sd_generate_image failed: %s", err ? err : "no output image");
         if (result) sd_result_free(result);
+        if (attempt == 0 && gSdCache.useGpu && gVulkanFaulted.load() && !(isCancelled && isCancelled())) {
+            sd_ctx_free(gSdCache.ctx);
+            gSdCache = SdContextCache{};
+            SD_LOGE("Vulkan execution failed (shader/device lost); latching session CPU NEON fallback and retrying once");
+            continue;
+        }
         if (outError) *outError = err ? err : "Stable Diffusion returned no image";
         return ErrorCode::kInternalError;
     }
@@ -488,6 +512,8 @@ ErrorCode runStableDiffusionGenerate(
 
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
     return ErrorCode::kOk;
+    }
+    return ErrorCode::kInternalError;
 }
 
 ErrorCode runStableDiffusionImg2Img(
