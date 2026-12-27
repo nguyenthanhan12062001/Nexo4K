@@ -10,6 +10,8 @@ namespace nexo {
 
 struct SdImg2ImgRequest {
     std::string modelPath;
+    std::string controlNetPath;
+    std::string taesdPath;
     std::string prompt;
     std::string negativePrompt;
     int32_t width = 512;

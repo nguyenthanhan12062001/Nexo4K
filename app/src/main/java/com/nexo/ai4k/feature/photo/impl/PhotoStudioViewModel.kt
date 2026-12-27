@@ -2,18 +2,23 @@ package com.nexo.ai4k.feature.photo.impl
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nexo.ai4k.core.data.DeviceTelemetryReader
 import com.nexo.ai4k.core.data.PhotoMediaHelper
 import com.nexo.ai4k.core.data.ProjectRepository
 import com.nexo.ai4k.core.data.SettingsDataStore
 import com.nexo.ai4k.core.engine.impl.NativePhotoBridge
+import com.nexo.ai4k.core.engine.impl.OnnxFaceRestorer
 import com.nexo.ai4k.core.model.ContentType
 import com.nexo.ai4k.core.model.EnhancementLevel
 import com.nexo.ai4k.core.model.ExportFormat
 import com.nexo.ai4k.core.model.ExportResolution
+import com.nexo.ai4k.core.model.GpuBackend
 import com.nexo.ai4k.core.model.PhotoConfig
+import java.io.File
 import com.nexo.ai4k.feature.photo.api.PhotoSheet
 import com.nexo.ai4k.feature.photo.api.PhotoStudioUiState
 import kotlinx.coroutines.Dispatchers
@@ -36,12 +41,22 @@ class PhotoStudioViewModel(
     private val _uiState = MutableStateFlow(PhotoStudioUiState())
     val uiState: StateFlow<PhotoStudioUiState> = _uiState.asStateFlow()
 
+    private data class Stage1Key(
+        val uri: String,
+        val contentType: ContentType,
+        val level: EnhancementLevel,
+        val denoiseBucket: Int,
+    )
+
     private var boundProjectId: String? = null
     private var observeJob: Job? = null
     private var previewJob: Job? = null
+    private var roiJob: Job? = null
     private var saveJob: Job? = null
     private var lastRenderedSourceUri: String? = null
     private var cachedSourceBitmap: Bitmap? = null
+    private var stage1Key: Stage1Key? = null
+    private var cachedStage1Bitmap: Bitmap? = null
 
     fun bindProject(projectId: String) {
         if (boundProjectId == projectId) return
@@ -66,12 +81,15 @@ class PhotoStudioViewModel(
                 refreshDimensions(validPhoto, initial.exportResolution)
                 schedulePreviewRender(immediate = true)
             } else {
-                cachedSourceBitmap = null
-                lastRenderedSourceUri = null
+                clearCaches()
                 _uiState.update {
                     it.copy(
                         previewOriginal = null,
                         previewEnhanced = null,
+                        roiBitmap = null,
+                        histogram = PhotoHistogramData(),
+                        colorSpaceLabel = "sRGB",
+                        hasHdrGainmap = false,
                         sourceWidth = 0,
                         sourceHeight = 0,
                         targetWidth = 0,
@@ -126,14 +144,18 @@ class PhotoStudioViewModel(
             imported.onSuccess { localUri ->
                 saveJob?.cancel()
                 previewJob?.cancel()
-                cachedSourceBitmap = null
-                lastRenderedSourceUri = null
+                roiJob?.cancel()
+                clearCaches()
                 _uiState.update {
                     it.copy(
                         photoUri = localUri,
                         resultUri = null,
                         previewOriginal = null,
                         previewEnhanced = null,
+                        roiBitmap = null,
+                        histogram = PhotoHistogramData(),
+                        colorSpaceLabel = "sRGB",
+                        hasHdrGainmap = false,
                         isImporting = false,
                         showingAfter = true,
                     )
@@ -176,7 +198,59 @@ class PhotoStudioViewModel(
     }
 
     fun dismissSheet() {
-        _uiState.update { it.copy(activeSheet = PhotoSheet.NONE) }
+        roiJob?.cancel()
+        _uiState.update { it.copy(activeSheet = PhotoSheet.NONE, roiBitmap = null) }
+    }
+
+    fun toggleClippingZebra() {
+        _uiState.update { it.copy(showClippingZebra = !it.showClippingZebra) }
+    }
+
+    fun clearRoiPreview() {
+        roiJob?.cancel()
+        _uiState.update { it.copy(roiBitmap = null) }
+    }
+
+    fun requestRoiPreview(normRect: RectF) {
+        val state = _uiState.value
+        val uri = state.photoUri ?: return
+        if (!state.hasPhoto) return
+        val config = state.toPhotoConfig()
+        roiJob?.cancel()
+        roiJob = viewModelScope.launch {
+            val roiBmp = withContext(Dispatchers.Default) {
+                val settings = settingsDataStore.settingsFlow.first()
+                val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
+                val modelsRoot = File(appContext.filesDir, "models").absolutePath
+                NativePhotoBridge.loadPostShaderFromAssets(appContext)
+                val patch = PhotoMediaHelper.decodeRegionOriented(
+                    context = appContext,
+                    uriString = uri,
+                    normRect = normRect,
+                    maxEdge = 720,
+                ).getOrNull() ?: return@withContext null
+                val dst = Bitmap.createBitmap(patch.width, patch.height, Bitmap.Config.ARGB_8888)
+                val out = NativePhotoBridge.processBitmap(
+                    srcBitmap = patch,
+                    dstBitmap = dst,
+                    config = config,
+                    tileSize = 256,
+                    previewMode = true,
+                    modelsRootDir = modelsRoot,
+                    useGpu = useGpu,
+                ).getOrNull()
+                if (!patch.isRecycled) patch.recycle()
+                if (out == null && !dst.isRecycled) {
+                    dst.recycle()
+                    null
+                } else {
+                    out
+                }
+            }
+            if (roiBmp != null) {
+                _uiState.update { it.copy(roiBitmap = roiBmp) }
+            }
+        }
     }
 
     fun updateSharpness(value: Float) = updateParam { it.copy(sharpness = value) }
@@ -246,10 +320,24 @@ class PhotoStudioViewModel(
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val settings = settingsDataStore.settingsFlow.first()
+                    val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
+                    val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, settings.tileSize)
+                    val adaptiveWorkers = DeviceTelemetryReader.computeAdaptiveWorkerLimit(appContext)
+                    val maxDecodeEdge = PhotoMediaHelper.computeMaxDecodeEdge(appContext, snapshot.exportResolution)
+                    val availRam = DeviceTelemetryReader.readAvailableRamGb(appContext)
+                    val maxOutputEdge = when {
+                        availRam < 2.2f -> 4096
+                        availRam >= 6.0f && snapshot.exportResolution == ExportResolution.UHD_12K -> 12288
+                        else -> 7680
+                    }
+                    val modelsRoot = File(appContext.filesDir, "models").absolutePath
+
+                    NativePhotoBridge.setWorkerLimit(adaptiveWorkers)
+                    NativePhotoBridge.loadPostShaderFromAssets(appContext)
                     val src = PhotoMediaHelper.decodeOrientedBitmap(
                         context = appContext,
                         uriString = snapshot.photoUri,
-                        maxLongEdge = 2048,
+                        maxLongEdge = maxDecodeEdge,
                     ).getOrThrow()
                     var dst: Bitmap? = null
                     try {
@@ -257,23 +345,67 @@ class PhotoStudioViewModel(
                             srcWidth = src.width,
                             srcHeight = src.height,
                             resolution = snapshot.exportResolution,
+                            maxLongEdge = maxOutputEdge,
                         )
-                        dst = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                        val wantsFaceRestore = (snapshot.contentType == ContentType.PORTRAIT || snapshot.contentType == ContentType.AUTO) &&
+                            snapshot.codeFormerWeight > 0.05f &&
+                            OnnxFaceRestorer.isCodeFormerAvailable(modelsRoot)
+                        val wantsF16 = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                            !wantsFaceRestore &&
+                            availRam >= 3.0f &&
+                            dstW.toLong() * dstH.toLong() <= 24_000_000L &&
+                            (snapshot.exportFormat == ExportFormat.PNG_16 ||
+                                snapshot.exportFormat == ExportFormat.TIFF_16 ||
+                                snapshot.exportFormat == ExportFormat.JPEG_ULTRA_HDR)
+                        val dstConfig = if (wantsF16 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            Bitmap.Config.RGBA_F16
+                        } else {
+                            Bitmap.Config.ARGB_8888
+                        }
+                        dst = Bitmap.createBitmap(dstW, dstH, dstConfig)
                         val processed = NativePhotoBridge.processBitmap(
                             srcBitmap = src,
                             dstBitmap = dst,
                             config = snapshot,
-                            tileSize = settings.tileSize,
+                            tileSize = adaptiveTile,
                             previewMode = false,
+                            modelsRootDir = modelsRoot,
+                            useGpu = useGpu,
+                            sdResolution = if (availRam < 2.5f) 384 else 512,
                         ).getOrThrow()
+                        var backendUsed = NativePhotoBridge.getLastBackendUsed()
+                        if (wantsFaceRestore && processed.config == Bitmap.Config.ARGB_8888) {
+                            val faceRes = OnnxFaceRestorer.restoreFacesInPlace(
+                                targetBitmap = processed,
+                                modelsRootDir = modelsRoot,
+                                fidelityWeight = snapshot.codeFormerWeight,
+                                threads = adaptiveWorkers,
+                                useNnapi = settings.gpuBackend != GpuBackend.CPU_FALLBACK,
+                            ).getOrNull()
+                            if (faceRes != null && faceRes.restoredFaces > 0) {
+                                backendUsed = "$backendUsed + CodeFormer ONNX (${faceRes.usedDetector})"
+                            }
+                        }
+                        if (backendUsed.isNotBlank()) {
+                            _uiState.update { it.copy(lastBackendUsed = backendUsed) }
+                        }
 
-                        // Also cache result locally so Before/After stays synced
+                        // Also cache result locally so Before/After and project thumbnails render cleanly
+                        val internalCacheFormat = if (
+                            snapshot.exportFormat == ExportFormat.TIFF_16 ||
+                            snapshot.exportFormat == ExportFormat.PNG_16
+                        ) {
+                            ExportFormat.PNG
+                        } else {
+                            snapshot.exportFormat
+                        }
                         val cachedUri = PhotoMediaHelper.saveInternalResult(
                             context = appContext,
                             bitmap = processed,
                             projectId = snapshot.projectId,
-                            format = snapshot.exportFormat,
+                            format = internalCacheFormat,
                             quality = snapshot.exportQuality,
+                            sourceUriString = snapshot.photoUri,
                         ).getOrNull()
                         if (cachedUri != null) {
                             projectRepository.savePhotoConfig(
@@ -290,6 +422,7 @@ class PhotoStudioViewModel(
                             displayNameBase = "Nexo4K_${snapshot.projectId}",
                             format = snapshot.exportFormat,
                             quality = snapshot.exportQuality,
+                            sourceUriString = snapshot.photoUri,
                         ).getOrThrow()
                     } finally {
                         if (!src.isRecycled) src.recycle()
@@ -316,10 +449,24 @@ class PhotoStudioViewModel(
             val result = withContext(Dispatchers.Default) {
                 runCatching {
                     val settings = settingsDataStore.settingsFlow.first()
+                    val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
+                    val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, settings.tileSize)
+                    val adaptiveWorkers = DeviceTelemetryReader.computeAdaptiveWorkerLimit(appContext)
+                    val maxDecodeEdge = PhotoMediaHelper.computeMaxDecodeEdge(appContext, snapshot.exportResolution)
+                    val availRam = DeviceTelemetryReader.readAvailableRamGb(appContext)
+                    val maxOutputEdge = when {
+                        availRam < 2.2f -> 4096
+                        availRam >= 6.0f && snapshot.exportResolution == ExportResolution.UHD_12K -> 12288
+                        else -> 7680
+                    }
+                    val modelsRoot = File(appContext.filesDir, "models").absolutePath
+
+                    NativePhotoBridge.setWorkerLimit(adaptiveWorkers)
+                    NativePhotoBridge.loadPostShaderFromAssets(appContext)
                     val src = PhotoMediaHelper.decodeOrientedBitmap(
                         context = appContext,
                         uriString = snapshot.photoUri,
-                        maxLongEdge = 2048,
+                        maxLongEdge = maxDecodeEdge,
                     ).getOrThrow()
                     var dst: Bitmap? = null
                     try {
@@ -327,21 +474,57 @@ class PhotoStudioViewModel(
                             srcWidth = src.width,
                             srcHeight = src.height,
                             resolution = snapshot.exportResolution,
+                            maxLongEdge = maxOutputEdge,
                         )
-                        dst = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+                        val wantsFaceRestore = (snapshot.contentType == ContentType.PORTRAIT || snapshot.contentType == ContentType.AUTO) &&
+                            snapshot.codeFormerWeight > 0.05f &&
+                            OnnxFaceRestorer.isCodeFormerAvailable(modelsRoot)
+                        val wantsF16 = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                            !wantsFaceRestore &&
+                            availRam >= 3.0f &&
+                            dstW.toLong() * dstH.toLong() <= 24_000_000L &&
+                            (snapshot.exportFormat == ExportFormat.PNG_16 ||
+                                snapshot.exportFormat == ExportFormat.TIFF_16 ||
+                                snapshot.exportFormat == ExportFormat.JPEG_ULTRA_HDR)
+                        val dstConfig = if (wantsF16 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                            Bitmap.Config.RGBA_F16
+                        } else {
+                            Bitmap.Config.ARGB_8888
+                        }
+                        dst = Bitmap.createBitmap(dstW, dstH, dstConfig)
                         val processed = NativePhotoBridge.processBitmap(
                             srcBitmap = src,
                             dstBitmap = dst,
                             config = snapshot,
-                            tileSize = settings.tileSize,
+                            tileSize = adaptiveTile,
                             previewMode = false,
+                            modelsRootDir = modelsRoot,
+                            useGpu = useGpu,
+                            sdResolution = if (availRam < 2.5f) 384 else 512,
                         ).getOrThrow()
+                        var backendUsed = NativePhotoBridge.getLastBackendUsed()
+                        if (wantsFaceRestore && processed.config == Bitmap.Config.ARGB_8888) {
+                            val faceRes = OnnxFaceRestorer.restoreFacesInPlace(
+                                targetBitmap = processed,
+                                modelsRootDir = modelsRoot,
+                                fidelityWeight = snapshot.codeFormerWeight,
+                                threads = adaptiveWorkers,
+                                useNnapi = settings.gpuBackend != GpuBackend.CPU_FALLBACK,
+                            ).getOrNull()
+                            if (faceRes != null && faceRes.restoredFaces > 0) {
+                                backendUsed = "$backendUsed + CodeFormer ONNX (${faceRes.usedDetector})"
+                            }
+                        }
+                        if (backendUsed.isNotBlank()) {
+                            _uiState.update { it.copy(lastBackendUsed = backendUsed) }
+                        }
                         val uriStr = PhotoMediaHelper.exportToGallery(
                             context = appContext,
                             bitmap = processed,
                             displayNameBase = "Nexo4K_share_${snapshot.projectId}",
                             format = snapshot.exportFormat,
                             quality = snapshot.exportQuality,
+                            sourceUriString = snapshot.photoUri,
                         ).getOrThrow()
                         Uri.parse(uriStr) to PhotoMediaHelper.mimeTypeForFormat(snapshot.exportFormat)
                     } finally {
@@ -357,9 +540,13 @@ class PhotoStudioViewModel(
 
     private fun refreshDimensions(uriString: String?, resolution: ExportResolution) {
         viewModelScope.launch {
-            val dims = withContext(Dispatchers.IO) {
-                PhotoMediaHelper.readImageDimensions(appContext, uriString)
-            } ?: return@launch
+            val meta = withContext(Dispatchers.IO) {
+                val dims = PhotoMediaHelper.readImageDimensions(appContext, uriString)
+                val colorSpace = PhotoMediaHelper.readColorSpaceLabel(appContext, uriString)
+                val gainmap = PhotoMediaHelper.hasHdrGainmap(appContext, uriString)
+                Triple(dims, colorSpace, gainmap)
+            }
+            val dims = meta.first ?: return@launch
             val (tw, th) = PhotoMediaHelper.computeTargetDimensions(dims.first, dims.second, resolution)
             _uiState.update {
                 it.copy(
@@ -367,6 +554,8 @@ class PhotoStudioViewModel(
                     sourceHeight = dims.second,
                     targetWidth = tw,
                     targetHeight = th,
+                    colorSpaceLabel = meta.second,
+                    hasHdrGainmap = meta.third,
                 )
             }
         }
@@ -411,6 +600,13 @@ class PhotoStudioViewModel(
             _uiState.update { it.copy(isRenderingPreview = true) }
 
             val rendered = withContext(Dispatchers.Default) {
+                val settings = settingsDataStore.settingsFlow.first()
+                val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
+                val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, settings.tileSize).coerceAtMost(512)
+                val modelsRoot = File(appContext.filesDir, "models").absolutePath
+                NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.computeAdaptiveWorkerLimit(appContext))
+                NativePhotoBridge.loadPostShaderFromAssets(appContext)
+
                 val uriChanged = lastRenderedSourceUri != config.photoUri
                 val src = if (!uriChanged &&
                     cachedSourceBitmap != null &&
@@ -418,36 +614,101 @@ class PhotoStudioViewModel(
                 ) {
                     cachedSourceBitmap!!
                 } else {
+                    cachedStage1Bitmap = null
+                    stage1Key = null
                     PhotoMediaHelper.decodeOrientedBitmap(
                         context = appContext,
                         uriString = config.photoUri,
-                        maxLongEdge = 720,
+                        maxLongEdge = 960,
                     ).getOrNull()?.also { decoded ->
                         cachedSourceBitmap = decoded
                         lastRenderedSourceUri = config.photoUri
                     }
                 } ?: return@withContext null
 
-                val dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
-                val out = NativePhotoBridge.processBitmap(
-                    srcBitmap = src,
+                // Two-Stage Preview Cache:
+                // Stage 1 caches the denoised base bitmap at 960px keyed by (uri, contentType, level, denoise).
+                // Stage 2 reuses it directly via fused Vulkan Compute (all 6 sliders) or CPU post-FX.
+                val key = Stage1Key(
+                    uri = config.photoUri.orEmpty(),
+                    contentType = config.contentType,
+                    level = config.level,
+                    denoiseBucket = (config.denoise * 100f).toInt(),
+                )
+                val canTwoStage = config.level != EnhancementLevel.RECREATE && config.denoise > 0.02f
+                val stage1Base = if (canTwoStage) {
+                    if (stage1Key == key && cachedStage1Bitmap?.isRecycled == false) {
+                        cachedStage1Bitmap!!
+                    } else {
+                        val s1Dst = Bitmap.createBitmap(src.width, src.height, Bitmap.Config.ARGB_8888)
+                        val s1Config = config.copy(
+                            sharpness = 0f,
+                            hdrStrength = 0f,
+                            clarity = 0f,
+                            bloom = 0f,
+                            deband = 0f,
+                            vibrance = 0f,
+                        )
+                        val s1Out = NativePhotoBridge.processBitmap(
+                            srcBitmap = src,
+                            dstBitmap = s1Dst,
+                            config = s1Config,
+                            tileSize = adaptiveTile,
+                            previewMode = true,
+                            modelsRootDir = modelsRoot,
+                            useGpu = useGpu,
+                        ).getOrNull()
+                        if (s1Out != null) {
+                            cachedStage1Bitmap = s1Out
+                            stage1Key = key
+                            s1Out
+                        } else {
+                            if (!s1Dst.isRecycled) s1Dst.recycle()
+                            src
+                        }
+                    }
+                } else {
+                    src
+                }
+
+                val dst = Bitmap.createBitmap(stage1Base.width, stage1Base.height, Bitmap.Config.ARGB_8888)
+                val canUseVulkanPost = useGpu &&
+                    canTwoStage &&
+                    stage1Base !== src &&
+                    NativePhotoBridge.isVulkanPostReady()
+
+                val vkOut = if (canUseVulkanPost) {
+                    NativePhotoBridge.runPostProcessOnly(stage1Base, dst, config).getOrNull()
+                } else {
+                    null
+                }
+                val out = vkOut ?: NativePhotoBridge.processBitmap(
+                    srcBitmap = stage1Base,
                     dstBitmap = dst,
-                    config = config,
-                    tileSize = 256,
+                    config = if (stage1Base !== src) config.copy(denoise = 0f) else config,
+                    tileSize = adaptiveTile,
                     previewMode = true,
+                    modelsRootDir = modelsRoot,
+                    useGpu = useGpu,
                 ).getOrNull()
+
                 if (out == null && !dst.isRecycled) {
                     dst.recycle()
                 }
-                Triple(src, out, uriChanged)
+                val histogram = computePhotoHistogram(out)
+                val backend = NativePhotoBridge.getLastBackendUsed()
+                Triple(src, out, Triple(uriChanged, backend, histogram))
             }
 
             if (rendered != null) {
-                val (orig, enh, uriChanged) = rendered
+                val (orig, enh, meta) = rendered
+                val (uriChanged, backend, histogram) = meta
                 _uiState.update {
                     it.copy(
                         previewOriginal = orig,
                         previewEnhanced = enh ?: if (uriChanged) null else it.previewEnhanced,
+                        histogram = if (enh != null) histogram else it.histogram,
+                        lastBackendUsed = backend.ifBlank { it.lastBackendUsed },
                         isRenderingPreview = false,
                     )
                 }
@@ -457,10 +718,20 @@ class PhotoStudioViewModel(
         }
     }
 
+    private fun clearCaches() {
+        cachedSourceBitmap = null
+        cachedStage1Bitmap = null
+        stage1Key = null
+        lastRenderedSourceUri = null
+    }
+
     override fun onCleared() {
         previewJob?.cancel()
+        roiJob?.cancel()
         observeJob?.cancel()
         saveJob?.cancel()
+        clearCaches()
+        NativePhotoBridge.releaseVulkanPostCache()
         super.onCleared()
     }
 }

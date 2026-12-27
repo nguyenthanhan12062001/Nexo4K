@@ -176,7 +176,7 @@
     <string name="models_general_entry">General settings</string>
     <string name="models_general_subtitle">Theme, language, performance</string>
     <string name="models_pack_sheet_title">Manage AI model packs</string>
-    <string name="models_pack_sheet_note">Import .mnn / .safetensors / .ckpt / .mtok / .onnx / .param / .bin or .zip via SAF. Locally verified with SHA-256.</string>
+    <string name="models_pack_sheet_note">Import .gguf / .safetensors / .ckpt / .mnn / .mtok / .onnx / .param / .bin or .zip via SAF. Locally verified with SHA-256.</string>
     <string name="models_pack_installed">Ready</string>
     <string name="models_pack_incomplete">Incomplete</string>
     <string name="models_pack_not_installed">Not imported</string>
@@ -186,22 +186,22 @@
     <string name="models_pack_delete_title">Delete model pack?</string>
     <string name="models_pack_delete_msg">Are you sure you want to delete “%1$s” (%2$s) from this device?</string>
     <string name="models_pack_deleted_msg">Removed “%1$s”</string>
-    <string name="models_replace_msg">Pick a new .mnn / .safetensors / .onnx / .param file to replace a stage component.</string>
-    <string name="models_replace_real_msg">Choose a model pack below to import or replace files (.mnn, .safetensors, .ckpt, .onnx, .param, .bin, .zip):</string>
+    <string name="models_replace_msg">Pick a new .gguf / .safetensors / .ckpt / .onnx / .param file to replace a stage component.</string>
+    <string name="models_replace_real_msg">Choose a model pack below to import or replace files (.gguf, .safetensors, .ckpt, .mnn, .onnx, .param, .bin, .zip):</string>
     <string name="models_import_success_msg">Imported %1$d file(s) (%2$s) · SHA-256: %3$s…</string>
     <string name="models_import_error_msg">Failed to import model: %1$s</string>
     <string name="models_deleted_real_msg">Deleted all models (freed %1$s)</string>
     <string name="models_cache_cleared_real_msg">GPU Cache cleared (freed %1$s)</string>
     <string name="models_guide_title">Models for Photo Studio</string>
-    <string name="models_guide_body">Stable Diffusion 1.5 powers Recreate detail mode (supports MNN OpenCL packs or .safetensors/.ckpt checkpoints). Real-ESRGAN handles crisp all-round upscaling, and CodeFormer restores portrait faces.</string>
+    <string name="models_guide_body">Stable Diffusion 1.5 powers Recreate detail mode via stable-diffusion.cpp (.gguf / .safetensors / .ckpt, auto-detecting ControlNet Tile &amp; TAESD). CodeFormer + YuNet (with optional Face Parsing) run on ONNX Runtime Mobile; Real-ESRGAN/RIFE run when the build enables NCNN.</string>
     <string name="models_guide_badge">Recommended</string>
     <string name="models_guide_files_prefix">Expected: %1$s</string>
     <string name="models_open_source_action">Source</string>
     <string name="models_open_source_error">Could not open source link</string>
-    <string name="models_usecase_core_sr">All-rounder (~50 MB): everyday photos, landscape, anime</string>
-    <string name="models_usecase_face_codeformer">Portraits &amp; old photos (~250 MB): restore blurry faces</string>
+    <string name="models_usecase_core_sr">All-rounder (~50 MB): Real-ESRGAN (.param + .bin when build includes NCNN)</string>
+    <string name="models_usecase_face_codeformer">Portraits &amp; old photos (~250 MB): CodeFormer + YuNet via ONNX Runtime Mobile (falls back to FaceDetector/C++20 if missing)</string>
     <string name="models_usecase_pro_upscale">Advanced (~80 MB): fine textures, architecture, crisp detail</string>
-    <string name="models_usecase_dreamshaper_sd15">Primary Recreate detail model (~1.8 GB): Stable Diffusion 1.5 (.mnn / .safetensors)</string>
+    <string name="models_usecase_dreamshaper_sd15">Primary Recreate detail model (~1.57 GB): Stable Diffusion 1.5 (direct Q4_0 .gguf download, or import .safetensors / .ckpt)</string>
     <string name="models_usecase_video_rife">Video Studio (~20 MB): 30fps → 60fps frame interpolation</string>
     <string name="models_note_manual_import">Tap “Download” to fetch directly from Hugging Face in-app, or “Import” if you already have files locally.</string>
     <string name="models_download_action">Download</string>
@@ -247,28 +247,47 @@
     <string name="native_stage_prepare">Preparing Linear RGB buffer (C++)</string>
     <string name="native_stage_denoise">Bilateral denoise (C++)</string>
     <string name="native_stage_upscale">Catmull-Rom upscale (C++)</string>
-    <string name="native_stage_hdr">HDR ACES · Clarity · Bloom · Deband</string>
+    <string name="native_stage_hdr">HDR AgX · OkLab · Guided Filter · Bloom</string>
     <string name="native_stage_cas">AMD CAS adaptive sharpen (C++)</string>
+    <string name="native_stage_diffusion">SD 1.5 Img2Img recreation (C++)</string>
+    <string name="native_stage_diffusion_step">Sampling step %1$d / %2$d</string>
+    <string name="native_stage_face_restore">Portrait restoration (ONNX CodeFormer / C++)</string>
     <string name="native_stage_chunk_progress">Block %1$d / %2$d</string>
     <string name="native_stage_hdr_pass">HDR pass %1$d / %2$d</string>
     <string name="native_stage_saving">Saving enhanced output…</string>
     <string name="native_stage_error">Photo processing error in C++ engine</string>
+    <string name="native_error_model_missing">Missing SD 1.5 checkpoint (.gguf / .safetensors / .ckpt). Please import it in Settings.</string>
+    <string name="native_error_runtime_unavailable">Native engine library nexo4k_native is unavailable on this device.</string>
+    <string name="native_error_oom">Out of memory for this resolution. Lower the export resolution or close background apps.</string>
     <string name="photo_exporting_msg">Exporting photo to Gallery (Pictures/Nexo4K)…</string>
     <string name="photo_exported_msg">Saved photo to Pictures/Nexo4K</string>
     <string name="photo_export_error_msg">Failed to export photo: %1$s</string>
     <string name="photo_result_ready">C++ output ready</string>
+    <string name="photo_backend_active_fmt">Active: %1$s</string>
     <string name="photo_share_chooser_title">Share photo from Nexo4K</string>
     <string name="photo_share_error_msg">Failed to share photo: %1$s</string>
     <string name="photo_compare_zoom_hint">Pinch to zoom (1×–4×), double-tap to reset, drag slider to compare</string>
     <string name="photo_export_dims_format">Dimensions: %1$d×%2$d → %3$d×%4$d px</string>
-    <string name="photo_export_heif_webp_note">Note: Android Bitmap.compress lacks direct HEIF encoding, so files export as modern WebP (.webp).</string>
-    <string name="photo_missing_sd15_notice">Recreate detail uses Stable Diffusion 1.5. Tap “Models” to import your checkpoint or download SD 1.5.</string>
+    <string name="photo_export_8k_note">8K note: Safely capped at 64MP matching the C++20 buffer cap. Close background apps on devices under 8GB RAM.</string>
+    <string name="photo_export_12k_note">12K note: Requires ≥ 6GB free RAM to target 12288px long edge (capped at 64MP). Lower-RAM devices safely cap automatically.</string>
+    <string name="photo_export_16bit_note">Lossless 16-bit/channel PNG/TIFF export (with Display P3 metadata for PNG). Uses an end-to-end FP16 (RGBA_F16) pipeline up to 24MP when ≥ 3GB RAM is free and CodeFormer ONNX is off; otherwise promotes losslessly from ARGB_8888.</string>
+    <string name="photo_recreate_preview_note">Live preview uses fast C++20 filters; tap “Enhance photo now” to run full SD 1.5 Img2Img.</string>
+    <string name="photo_export_heif_native_note">Hardware-accelerated HEIC (.heic) encoding via Android MediaCodec / MediaMuxer (API 28+).</string>
+    <string name="photo_export_heif_webp_note">Note: This device lacks a hardware HEIC encoder, so files export as modern WebP (.webp).</string>
+    <string name="photo_export_ultrahdr_note">Exports ISO 21496-1 Ultra HDR JPEG (Android 14+ Gainmap) preserving HDR highlights on HDR displays (uses true FP16 headroom when RGBA_F16 is active).</string>
+    <string name="photo_export_ultrahdr_fallback_note">Note: Devices below Android 14 lack Gainmap support, so files export as standard JPEG (.jpg).</string>
+    <string name="photo_missing_sd15_notice">Recreate detail uses Stable Diffusion 1.5 (.gguf / .safetensors / .ckpt). Tap “Models” to import your checkpoint.</string>
     <string name="photo_missing_codeformer_notice">Portrait mode recommends CodeFormer + YuNet (~250 MB). Currently using C++20 Bilateral &amp; HDR/CAS.</string>
     <string name="photo_missing_model_short_note">Optional pack missing. Tap “Models” to see recommended packs &amp; official sources.</string>
     <string name="photo_recommend_core_sr">Recommended here: Real-ESRGAN (~50 MB) from Hugging Face / GitHub.</string>
-    <string name="photo_recommend_face">Recommended for portraits: CodeFormer + YuNet (~250 MB).</string>
-    <string name="photo_recommend_recreate">Recommended for Recreate detail: Stable Diffusion 1.5 (.mnn OpenCL or .safetensors).</string>
+    <string name="photo_recommend_face">Recommended for portraits: CodeFormer + YuNet (~250 MB). Currently using skin-safe C++20 refinement.</string>
+    <string name="photo_recommend_recreate">Recommended for Recreate detail: Stable Diffusion 1.5 (.gguf / .safetensors / .ckpt for stable-diffusion.cpp).</string>
     <string name="photo_open_models_action">Models</string>
+    <string name="photo_histogram_title">RGB &amp; Luma Histogram</string>
+    <string name="photo_histogram_clip_fmt">Shadow %1$s%% · Highlight %2$s%%</string>
+    <string name="photo_zebra_toggle">Clipping Zebra</string>
+    <string name="photo_roi_loupe_label">ROI 100%</string>
+    <string name="photo_hdr_gainmap_badge">HDR Gainmap</string>
 
     <!-- Native C++ Video Studio -->
     <string name="cd_video_share">Share video</string>
@@ -307,11 +326,20 @@
     <string name="video_error_invalid_meta">Could not read video metadata.</string>
     <string name="video_error_no_encoder">No compatible H.265/H.264 encoder found on this device.</string>
 
-    <!-- Snapdragon 778G (SM7325) Hardware Optimization -->
+    <!-- Snapdragon 778G (SM7325) & Adaptive Hardware Optimization -->
     <string name="settings_soc_badge_sm7325">SM7325 profile · Adreno 642L · Kryo 670</string>
-    <string name="settings_soc_workers_max">%1$d cores work-stealing (max) · %2$d°C</string>
+    <string name="settings_soc_workers_max">%1$d work-stealing threads (thermal-aware) · %2$d°C</string>
     <string name="settings_soc_details_fmt">SIMD: %1$s\nCPU scheduling: %2$s\nPreferred encoder: %3$s</string>
-    <string name="settings_snap778g_apply_cta">Apply max performance (Vulkan · %1$dpx)</string>
-    <string name="settings_snap778g_active">Max performance profile active</string>
-    <string name="settings_snap778g_applied_msg">Enabled max Snapdragon 778G performance (NCNN + Vulkan &amp; full-core work-stealing)</string>
+    <string name="settings_soc_ram_fmt">Free RAM: %1$s / %2$s GB · %3$s · Thermal: %4$s</string>
+    <string name="settings_soc_thermal_normal">Normal</string>
+    <string name="settings_soc_thermal_warm">Warm</string>
+    <string name="settings_soc_thermal_throttled">Throttled</string>
+    <string name="settings_soc_runtimes_fmt">Runtimes: Vulkan=%1$s · NCNN=%2$s · %3$s · Face=%4$s · %5$d big cores</string>
+    <string name="settings_soc_last_backend_fmt">Last engine run: %1$s</string>
+    <string name="settings_snap778g_apply_cta">Apply optimal profile (%1$dpx)</string>
+    <string name="settings_snap778g_active">Recommended optimal profile active</string>
+    <string name="settings_snap778g_applied_msg">Applied recommended backend and tile profile for this device</string>
+    <string name="settings_benchmark_cta">Run C++20 micro-benchmark</string>
+    <string name="settings_benchmark_running">Benchmarking…</string>
+    <string name="settings_benchmark_result_fmt">Re-run benchmark (Last: %1$s MP/s)</string>
 </resources>

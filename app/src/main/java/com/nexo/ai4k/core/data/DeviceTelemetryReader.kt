@@ -8,6 +8,7 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import com.nexo.ai4k.core.model.GpuBackend
 import com.nexo.ai4k.core.model.SocProfile
 
@@ -19,6 +20,22 @@ object DeviceTelemetryReader {
         am.getMemoryInfo(info)
         val usedBytes = (info.totalMem - info.availMem).coerceAtLeast(0L)
         return usedBytes / (1024f * 1024f * 1024f)
+    }
+
+    fun readAvailableRamGb(context: Context): Float {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return 2f
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return (info.availMem / (1024f * 1024f * 1024f)).coerceAtLeast(0.2f)
+    }
+
+    fun isLowMemory(context: Context): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return false
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.lowMemory || info.availMem < 1_000_000_000L
     }
 
     fun readTotalRamGb(context: Context): Float {
@@ -33,6 +50,16 @@ object DeviceTelemetryReader {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val tenths = intent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 350) ?: 350
         return (tenths / 10f).toInt()
+    }
+
+    /**
+     * Reads PowerManager thermal status on Android 10+ (API 29+).
+     * Values: 0=NONE, 1=LIGHT, 2=MODERATE, 3=SEVERE, 4=CRITICAL, 5=EMERGENCY, 6=SHUTDOWN.
+     */
+    fun readThermalStatus(context: Context): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return 0
+        return runCatching { pm.currentThermalStatus }.getOrDefault(0)
     }
 
     fun readGpuLabel(): String {
@@ -58,12 +85,49 @@ object DeviceTelemetryReader {
     fun readMaxWorkerCount(): Int =
         Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
 
+    /**
+     * Thermal-aware worker count to sustain steady clocks under MODERATE/SEVERE throttling.
+     */
+    fun computeAdaptiveWorkerLimit(context: Context): Int {
+        val maxCores = readMaxWorkerCount()
+        val thermal = readThermalStatus(context)
+        val tempC = readTemperatureCelsius(context)
+        return when {
+            thermal >= 4 || tempC >= 46 -> (maxCores / 2).coerceAtLeast(2) // CRITICAL+
+            thermal == 3 || tempC >= 44 -> (maxCores - 2).coerceAtLeast(2) // SEVERE
+            thermal == 2 || tempC >= 42 -> (maxCores - 1).coerceAtLeast(3) // MODERATE
+            else -> maxCores
+        }
+    }
+
+    /**
+     * Memory-budgeted dynamic tile size to prevent OOM when system availMem drops.
+     */
+    fun computeAdaptiveTileSize(context: Context, preferredTileSize: Int): Int {
+        val availGb = readAvailableRamGb(context)
+        val clamped = preferredTileSize.coerceIn(128, 1024)
+        if (isLowMemory(context) || availGb < 1.3f) return clamped.coerceAtMost(256)
+        if (availGb < 2.2f) return clamped.coerceAtMost(384)
+        if (availGb < 3.4f) return clamped.coerceAtMost(512)
+        return clamped
+    }
+
     fun isCurrentDeviceSnapdragon778G(): Boolean {
         val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
         return isSm7325(soc, Build.BOARD.orEmpty(), Build.HARDWARE.orEmpty())
     }
 
-    fun detectSocProfile(context: Context, hasNeon: Boolean): SocProfile {
+    fun detectSocProfile(
+        context: Context,
+        hasNeon: Boolean,
+        hasVulkanLoader: Boolean = false,
+        hasNcnnRuntime: Boolean = false,
+        hasFaceOnnxRuntime: Boolean = false,
+        sdBackendLabel: String = "SD 1.5 CPU NEON",
+        lastBackendUsed: String = "",
+        bigCoreCount: Int = 4,
+        benchmarkMpPerSec: Float = 0f,
+    ): SocProfile {
         val socRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL.orEmpty() else ""
         val board = Build.BOARD.orEmpty()
         val hardware = Build.HARDWARE.orEmpty()
@@ -85,33 +149,54 @@ object DeviceTelemetryReader {
 
         val abi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" }
         val totalRam = readTotalRamGb(context)
+        val availRam = readAvailableRamGb(context)
         val tempC = readTemperatureCelsius(context)
-        val workers = readMaxWorkerCount()
+        val thermalStatus = readThermalStatus(context)
+        val isThrottled = thermalStatus >= 2 || tempC >= 42
+        val workers = computeAdaptiveWorkerLimit(context)
 
-        val recommendedTile = when {
-            totalRam >= 7.0f -> 1024 // Peak throughput: fewer passes across 8GB RAM / Adreno 642L
-            totalRam >= 5.0f -> 512
-            else -> 384
+        val tierLabel = when {
+            totalRam >= 10.5f -> "Flagship 12GB+"
+            is778g || totalRam >= 7.0f -> "Performance 8GB"
+            else -> "Balanced 6GB"
         }
+
+        val baseRecommendedTile = when {
+            totalRam >= 10.5f -> 1024
+            totalRam >= 7.0f -> 512
+            else -> 256
+        }
+        val recommendedTile = computeAdaptiveTileSize(context, baseRecommendedTile)
         val recommendedBackend = when {
-            isQcom -> GpuBackend.NCNN_VULKAN
-            hasNeon -> GpuBackend.MNN_OPENCL
+            isQcom && hasVulkanLoader -> GpuBackend.NCNN_VULKAN
+            hasVulkanLoader && hasNcnnRuntime -> GpuBackend.NCNN_VULKAN
+            hasNeon -> GpuBackend.CPU_FALLBACK
             else -> GpuBackend.CPU_FALLBACK
         }
 
         return SocProfile(
             chipLabel = chipLabel,
             abiLabel = abi,
+            tierLabel = tierLabel,
             isSnapdragon778G = is778g,
             isQualcomm = isQcom,
             hasNeon = hasNeon,
+            hasVulkanLoader = hasVulkanLoader,
+            hasNcnnRuntime = hasNcnnRuntime,
+            hasFaceOnnxRuntime = hasFaceOnnxRuntime,
+            sdBackendLabel = sdBackendLabel,
+            lastBackendUsed = lastBackendUsed,
+            bigCoreCount = bigCoreCount,
             totalRamGb = totalRam,
+            availableRamGb = availRam,
             temperatureCelsius = tempC,
+            thermalStatusCode = thermalStatus,
             optimalWorkers = workers,
-            thermalThrottled = false,
+            thermalThrottled = isThrottled,
             recommendedTileSize = recommendedTile,
             recommendedBackend = recommendedBackend,
             preferredVideoEncoder = detectPreferredVideoEncoderName(),
+            benchmarkMpPerSec = benchmarkMpPerSec,
         )
     }
 

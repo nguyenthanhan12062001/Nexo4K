@@ -1,5 +1,6 @@
 package com.nexo.ai4k
 
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -20,6 +21,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexo.ai4k.core.data.LocaleHelper
 import com.nexo.ai4k.core.designsystem.theme.Nexo4KTheme
 import com.nexo.ai4k.core.di.NexoAppContainer
+import com.nexo.ai4k.core.engine.impl.NativePhotoBridge
+import com.nexo.ai4k.core.engine.impl.OnnxFaceRestorer
 import com.nexo.ai4k.feature.settings.impl.SettingsViewModel
 import com.nexo.ai4k.navigation.NexoNavHost
 import com.nexo.ai4k.navigation.NexoRoutes
@@ -28,6 +31,17 @@ import kotlinx.coroutines.flow.first
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(LocaleHelper.wrapContext(newBase))
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        ) {
+            NativePhotoBridge.releaseVulkanPostCache()
+            NativePhotoBridge.releaseModelCache()
+            OnnxFaceRestorer.releaseCache()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

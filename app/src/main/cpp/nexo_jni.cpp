@@ -13,9 +13,12 @@
 #include "model_registry.hpp"
 #include "photo_filters.hpp"
 #include "photo_parallel.hpp"
+#include "raw_decoder.hpp"
+#include "rife_engine.hpp"
 #include "sd_engine.hpp"
 #include "sr_engine.hpp"
 #include "video_engine.hpp"
+#include "vk_post.hpp"
 
 #define NEXO_TAG "Nexo4KNative"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, NEXO_TAG, __VA_ARGS__)
@@ -52,6 +55,7 @@ struct BitmapLockGuard {
     void* pixels = nullptr;
     AndroidBitmapInfo info{};
     bool locked = false;
+    bool isF16 = false;
 
     ~BitmapLockGuard() {
         if (locked && env && bitmap) {
@@ -59,13 +63,20 @@ struct BitmapLockGuard {
         }
     }
 
-    nexo::ErrorCode lock(JNIEnv* e, jobject bmp) {
+    nexo::ErrorCode lock(JNIEnv* e, jobject bmp, bool allowF16 = false) {
         env = e;
         bitmap = bmp;
+        isF16 = false;
         if (!bitmap) return nexo::ErrorCode::kInvalidBitmap;
         if (AndroidBitmap_getInfo(env, bitmap, &info) < 0) {
             return nexo::ErrorCode::kInvalidBitmap;
         }
+#ifdef ANDROID_BITMAP_FORMAT_RGBA_F16
+        if (info.format == ANDROID_BITMAP_FORMAT_RGBA_F16) {
+            if (!allowF16) return nexo::ErrorCode::kUnsupportedFormat;
+            isF16 = true;
+        } else
+#endif
         if (info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) {
             return nexo::ErrorCode::kUnsupportedFormat;
         }
@@ -110,14 +121,14 @@ jint executeProcessBitmap(
     }
 
     BitmapLockGuard srcGuard;
-    nexo::ErrorCode ec = srcGuard.lock(env, srcBitmap);
+    nexo::ErrorCode ec = srcGuard.lock(env, srcBitmap, /*allowF16=*/true);
     if (ec != nexo::ErrorCode::kOk) {
         LOGE("Failed to lock src bitmap: %d", static_cast<int>(ec));
         return static_cast<jint>(ec);
     }
 
     BitmapLockGuard dstGuard;
-    ec = dstGuard.lock(env, dstBitmap);
+    ec = dstGuard.lock(env, dstBitmap, /*allowF16=*/true);
     if (ec != nexo::ErrorCode::kOk) {
         LOGE("Failed to lock dst bitmap: %d", static_cast<int>(ec));
         return static_cast<jint>(ec);
@@ -176,7 +187,9 @@ jint executeProcessBitmap(
         modelsRootDir,
         &backendUsed,
         cancelCheck,
-        progressCb);
+        progressCb,
+        srcGuard.isF16,
+        dstGuard.isF16);
 
     if (!backendUsed.empty()) {
         std::lock_guard<std::mutex> lock(gLastBackendMutex);
@@ -565,6 +578,197 @@ Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeConvertBitmapToYuv42
         return static_cast<jint>(ec);
     } catch (...) {
         LOGE("Unhandled native exception in nativeConvertBitmapToYuv420");
+        return static_cast<jint>(nexo::ErrorCode::kInternalError);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeSetPostShaderSpirv(
+    JNIEnv* env,
+    jobject,
+    jbyteArray spirvBytes) {
+    if (!spirvBytes) return;
+    const jsize len = env->GetArrayLength(spirvBytes);
+    if (len <= 0) return;
+    jbyte* ptr = env->GetByteArrayElements(spirvBytes, nullptr);
+    if (!ptr) return;
+    nexo::setPostShaderSpirvBytes(reinterpret_cast<const uint8_t*>(ptr), static_cast<size_t>(len));
+    env->ReleaseByteArrayElements(spirvBytes, ptr, JNI_ABORT);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsVulkanPostReady(JNIEnv*, jobject) {
+    return nexo::isVulkanPostReady() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeRunPostProcessOnly(
+    JNIEnv* env,
+    jobject,
+    jobject srcBitmap,
+    jobject dstBitmap,
+    jfloat hdrStrength,
+    jfloat exposure,
+    jfloat vibrance,
+    jfloat deband,
+    jfloat sharpness,
+    jfloat clarity,
+    jfloat bloom) {
+    try {
+        BitmapLockGuard srcGuard;
+        nexo::ErrorCode ec = srcGuard.lock(env, srcBitmap);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+
+        BitmapLockGuard dstGuard;
+        ec = dstGuard.lock(env, dstBitmap);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+
+        if (srcGuard.info.width != dstGuard.info.width ||
+            srcGuard.info.height != dstGuard.info.height ||
+            srcGuard.info.stride != srcGuard.info.width * 4u ||
+            dstGuard.info.stride != dstGuard.info.width * 4u) {
+            return static_cast<jint>(nexo::ErrorCode::kInvalidBitmap);
+        }
+
+        const bool usedVk = nexo::runVulkanPostProcessRgba(
+            static_cast<const uint8_t*>(srcGuard.pixels),
+            static_cast<uint8_t*>(dstGuard.pixels),
+            static_cast<int32_t>(srcGuard.info.width),
+            static_cast<int32_t>(srcGuard.info.height),
+            hdrStrength,
+            exposure,
+            vibrance,
+            deband,
+            sharpness,
+            clarity,
+            bloom);
+        if (usedVk) {
+            std::lock_guard<std::mutex> lock(gLastBackendMutex);
+            gLastBackendUsed = "Vulkan Compute (photo_post.comp)";
+            return static_cast<jint>(nexo::ErrorCode::kOk);
+        }
+        return static_cast<jint>(nexo::ErrorCode::kRuntimeUnavailable);
+    } catch (...) {
+        return static_cast<jint>(nexo::ErrorCode::kInternalError);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeReleaseVulkanPostCache(JNIEnv*, jobject) {
+    nexo::releaseVulkanPostCache();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasLibRawRuntime(JNIEnv*, jobject) {
+    return nexo::isLibRawRuntimeCompiled() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeReadRawDimensions(
+    JNIEnv* env, jobject, jstring rawPath) {
+    jint dims[2] = {0, 0};
+    if (rawPath) {
+        int32_t w = 0;
+        int32_t h = 0;
+        if (nexo::readRawDimensions(jstringToStd(env, rawPath), w, h)) {
+            dims[0] = w;
+            dims[1] = h;
+        }
+    }
+    jintArray arr = env->NewIntArray(2);
+    if (arr != nullptr) {
+        env->SetIntArrayRegion(arr, 0, 2, dims);
+    }
+    return arr;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeDecodeRawToBitmap(
+    JNIEnv* env, jobject, jstring rawPath, jobject dstBitmap, jboolean useDht) {
+    try {
+        if (!rawPath || !dstBitmap) return static_cast<jint>(nexo::ErrorCode::kInvalidBitmap);
+        BitmapLockGuard dstGuard;
+        const nexo::ErrorCode ec = dstGuard.lock(env, dstBitmap, /*allowF16=*/true);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+        return static_cast<jint>(nexo::decodeRawToBitmap(
+            jstringToStd(env, rawPath),
+            static_cast<uint8_t*>(dstGuard.pixels),
+            static_cast<int32_t>(dstGuard.info.width),
+            static_cast<int32_t>(dstGuard.info.height),
+            static_cast<int32_t>(dstGuard.info.stride),
+            dstGuard.isF16,
+            useDht == JNI_TRUE));
+    } catch (...) {
+        LOGE("Unhandled native exception in nativeDecodeRawToBitmap");
+        return static_cast<jint>(nexo::ErrorCode::kInternalError);
+    }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeHasRifeRuntime(JNIEnv*, jobject) {
+    return nexo::isRifeRuntimeCompiled() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeInterpolateVideoFrameEx(
+    JNIEnv* env,
+    jobject,
+    jobject prevBitmap,
+    jobject currBitmap,
+    jobject dstBitmap,
+    jfloat alpha,
+    jstring modelsRootDir,
+    jboolean useGpu) {
+    try {
+        BitmapLockGuard prevGuard;
+        nexo::ErrorCode ec = prevGuard.lock(env, prevBitmap);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+
+        BitmapLockGuard currGuard;
+        ec = currGuard.lock(env, currBitmap);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+
+        BitmapLockGuard dstGuard;
+        ec = dstGuard.lock(env, dstBitmap);
+        if (ec != nexo::ErrorCode::kOk) return static_cast<jint>(ec);
+
+        if (prevGuard.info.width != currGuard.info.width ||
+            prevGuard.info.height != currGuard.info.height ||
+            prevGuard.info.width != dstGuard.info.width ||
+            prevGuard.info.height != dstGuard.info.height ||
+            prevGuard.info.stride != currGuard.info.stride ||
+            prevGuard.info.stride != dstGuard.info.stride) {
+            return static_cast<jint>(nexo::ErrorCode::kInvalidBitmap);
+        }
+
+        const std::string rootDir = jstringToStd(env, modelsRootDir);
+        if (!rootDir.empty() && nexo::isRifeRuntimeCompiled()) {
+            const nexo::ErrorCode rifeEc = nexo::runNcnnRifeInterpolation(
+                static_cast<const uint8_t*>(prevGuard.pixels),
+                static_cast<const uint8_t*>(currGuard.pixels),
+                static_cast<uint8_t*>(dstGuard.pixels),
+                static_cast<int32_t>(prevGuard.info.width),
+                static_cast<int32_t>(prevGuard.info.height),
+                static_cast<int32_t>(prevGuard.info.stride),
+                alpha,
+                rootDir,
+                useGpu == JNI_TRUE);
+            if (rifeEc == nexo::ErrorCode::kOk) {
+                return static_cast<jint>(nexo::ErrorCode::kOk);
+            }
+        }
+
+        ec = nexo::interpolateVideoFrameRgba(
+            static_cast<const uint8_t*>(prevGuard.pixels),
+            static_cast<const uint8_t*>(currGuard.pixels),
+            static_cast<uint8_t*>(dstGuard.pixels),
+            static_cast<int32_t>(prevGuard.info.width),
+            static_cast<int32_t>(prevGuard.info.height),
+            static_cast<int32_t>(prevGuard.info.stride),
+            alpha);
+        return static_cast<jint>(ec);
+    } catch (...) {
+        LOGE("Unhandled native exception in nativeInterpolateVideoFrameEx");
         return static_cast<jint>(nexo::ErrorCode::kInternalError);
     }
 }

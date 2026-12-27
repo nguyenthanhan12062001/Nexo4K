@@ -34,10 +34,32 @@ bool probeVulkanLoader() noexcept;
 std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::string& packId);
 
 /**
+ * Returns optional ControlNet Tile model path (e.g. `*controlnet*tile*` .safetensors/.pth/.gguf)
+ * inside `<modelsRootDir>/<packId>/` for layout-preserving SD 1.5 Img2Img.
+ */
+std::string findSdControlNetTilePath(const std::string& modelsRootDir, const std::string& packId);
+
+/**
+ * Returns optional TAESD (Tiny AutoEncoder) path inside `<modelsRootDir>/<packId>/`
+ * for fast low-RAM VAE decoding & sampling preview acceleration.
+ */
+std::string findSdTaesdPath(const std::string& modelsRootDir, const std::string& packId);
+
+/**
  * Returns NCNN Real-ESRGAN (.param + .bin) model paths inside `<modelsRootDir>/core_sr/`,
  * preferring anime model when preferAnime is true.
  */
 SrModelPaths findSrModelPaths(const std::string& modelsRootDir, bool preferAnime);
+
+struct RifeModelPaths {
+    std::string paramPath;
+    std::string binPath;
+};
+
+/**
+ * Returns NCNN RIFE v4.6 (.param + .bin) model paths inside `<modelsRootDir>/video_rife/`.
+ */
+RifeModelPaths findRifeModelPaths(const std::string& modelsRootDir);
 
 /**
  * Returns true if both CodeFormer and YuNet ONNX weights exist and pass basic integrity checks.

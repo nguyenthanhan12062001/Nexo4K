@@ -50,7 +50,9 @@ ErrorCode runPhotoPipeline(
     const std::string& modelsRootDir,
     std::string* outBackendUsed,
     const CancelCheck& isCancelled,
-    const ProgressCallback& onProgress);
+    const ProgressCallback& onProgress,
+    bool srcIsF16 = false,
+    bool dstIsF16 = false);
 
 /**
  * Lightweight native CPU/LUT/NEON throughput benchmark for adaptive device profiling.

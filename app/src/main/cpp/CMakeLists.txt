@@ -42,6 +42,7 @@ else()
 endif()
 option(NEXO_ENABLE_SD_VULKAN "Build ggml-vulkan SPIR-V shaders for GPU SD 1.5 acceleration" ${_NEXO_DEFAULT_GPU_BUILDS})
 option(NEXO_ENABLE_NCNN "Fetch & link prebuilt Tencent/ncnn Android Vulkan FP16 for Real-ESRGAN" ${_NEXO_DEFAULT_GPU_BUILDS})
+option(NEXO_ENABLE_LIBRAW "Fetch & build LibRaw 0.21.3 for RAW DNG/CR2/NEF/ARW decoding" ${_NEXO_DEFAULT_GPU_BUILDS})
 
 set(NEXO_HAVE_SD_VULKAN OFF)
 if(NEXO_ENABLE_SD_VULKAN AND ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64"))
@@ -129,6 +130,59 @@ if(NEXO_ENABLE_NCNN AND ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID
     endif()
 endif()
 
+# Optional LibRaw 0.21.3 via LibRaw-cmake wrapper for RAW DNG/CR2/NEF/ARW AHD/DHT demosaicing
+set(NEXO_HAVE_LIBRAW OFF)
+set(_NEXO_LIBRAW_TARGET "")
+if(NEXO_ENABLE_LIBRAW AND ANDROID)
+    set(ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(ENABLE_OPENMP OFF CACHE BOOL "" FORCE)
+    set(ENABLE_LCMS OFF CACHE BOOL "" FORCE)
+    set(ENABLE_JASPER OFF CACHE BOOL "" FORCE)
+    set(ENABLE_RAWSPEED OFF CACHE BOOL "" FORCE)
+    set(ENABLE_DNGSDK OFF CACHE BOOL "" FORCE)
+    set(ENABLE_X3FTOOLS OFF CACHE BOOL "" FORCE)
+    set(ENABLE_6BY9RPI OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(
+        libraw_src
+        GIT_REPOSITORY https://github.com/LibRaw/LibRaw.git
+        GIT_TAG 0.21.3
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_Declare(
+        libraw_cmake
+        GIT_REPOSITORY https://github.com/LibRaw/LibRaw-cmake.git
+        GIT_TAG master
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_GetProperties(libraw_src)
+    if(NOT libraw_src_POPULATED)
+        FetchContent_Populate(libraw_src)
+    endif()
+    FetchContent_GetProperties(libraw_cmake)
+    if(NOT libraw_cmake_POPULATED)
+        FetchContent_Populate(libraw_cmake)
+    endif()
+    if(EXISTS "${libraw_cmake_SOURCE_DIR}/CMakeLists.txt" AND EXISTS "${libraw_src_SOURCE_DIR}/libraw/libraw.h")
+        file(COPY "${libraw_cmake_SOURCE_DIR}/CMakeLists.txt" DESTINATION "${libraw_src_SOURCE_DIR}")
+        if(EXISTS "${libraw_cmake_SOURCE_DIR}/cmake")
+            file(COPY "${libraw_cmake_SOURCE_DIR}/cmake" DESTINATION "${libraw_src_SOURCE_DIR}")
+        endif()
+        add_subdirectory("${libraw_src_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/libraw_build" EXCLUDE_FROM_ALL)
+        if(TARGET raw_r)
+            set(_NEXO_LIBRAW_TARGET raw_r)
+            set(NEXO_HAVE_LIBRAW ON)
+        elseif(TARGET raw)
+            set(_NEXO_LIBRAW_TARGET raw)
+            set(NEXO_HAVE_LIBRAW ON)
+        endif()
+        if(NEXO_HAVE_LIBRAW)
+            message(STATUS "Nexo4K: LibRaw 0.21.3 enabled (target=${_NEXO_LIBRAW_TARGET})")
+        endif()
+    else()
+        message(WARNING "Nexo4K: LibRaw overlay unavailable; building without LibRaw")
+    endif()
+endif()
+
 # Compile Nexo4K studio post-processing GLSL compute shader to SPIR-V into APK assets when glslc is present
 set(_NEXO_SPV_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../assets/shaders/photo_post.comp.spv")
 set(_NEXO_COMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/photo_post.comp")
@@ -160,6 +214,12 @@ add_library(
     sr_engine.cpp
     face_engine.hpp
     face_engine.cpp
+    rife_engine.hpp
+    rife_engine.cpp
+    vk_post.hpp
+    vk_post.cpp
+    raw_decoder.hpp
+    raw_decoder.cpp
     photo_upscale.cpp
     photo_hdr.cpp
     photo_engine.cpp
@@ -216,6 +276,11 @@ endif()
 
 if(NEXO_HAVE_SD_VULKAN)
     target_compile_definitions(nexo4k_native PRIVATE NEXO_SD_VULKAN=1)
+endif()
+
+if(NEXO_HAVE_LIBRAW AND _NEXO_LIBRAW_TARGET)
+    target_link_libraries(nexo4k_native PRIVATE ${_NEXO_LIBRAW_TARGET})
+    target_compile_definitions(nexo4k_native PRIVATE NEXO_HAVE_LIBRAW=1)
 endif()
 
 # Android 15/16+ 16 KB page size compliance (matches Play policy requirement)

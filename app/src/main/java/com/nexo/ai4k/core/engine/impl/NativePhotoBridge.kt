@@ -1,5 +1,6 @@
 package com.nexo.ai4k.core.engine.impl
 
+import android.content.Context
 import android.graphics.Bitmap
 import com.nexo.ai4k.core.engine.api.NativeProgressListener
 import com.nexo.ai4k.core.engine.api.PhotoNativeError
@@ -19,6 +20,9 @@ object NativePhotoBridge {
         runCatching { System.loadLibrary("nexo4k_native") }.isSuccess
     }
 
+    @Volatile
+    private var shaderLoaded: Boolean = false
+
     data class ModelPackDiskStats(
         val fileCount: Int,
         val totalBytes: Long,
@@ -32,8 +36,14 @@ object NativePhotoBridge {
     private external fun nativeCancel()
 
     private external fun nativeSetWorkerLimit(maxWorkers: Int)
+    private external fun nativeGetBigCoreCount(): Int
     private external fun nativeHasNeon(): Boolean
     private external fun nativeHasVulkanLoader(): Boolean
+    private external fun nativeHasNcnnRuntime(): Boolean
+    private external fun nativeHasFaceOnnxRuntime(): Boolean
+    private external fun nativeRunMicroBenchmark(): Float
+    private external fun nativeGetLastBackendUsed(): String
+    private external fun nativeGetSdBackendLabel(): String
 
     private external fun nativePrepareModelCache(
         modelsRootDir: String,
@@ -49,7 +59,30 @@ object NativePhotoBridge {
         packId: String,
     ): LongArray
 
-    private external fun nativeProcessBitmap(
+    private external fun nativeSetPostShaderSpirv(spirvBytes: ByteArray)
+    private external fun nativeIsVulkanPostReady(): Boolean
+    private external fun nativeRunPostProcessOnly(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        hdrStrength: Float,
+        exposure: Float,
+        vibrance: Float,
+        deband: Float,
+        sharpness: Float,
+        clarity: Float,
+        bloom: Float,
+    ): Int
+    private external fun nativeReleaseVulkanPostCache()
+
+    private external fun nativeHasLibRawRuntime(): Boolean
+    private external fun nativeReadRawDimensions(rawPath: String): IntArray
+    private external fun nativeDecodeRawToBitmap(
+        rawPath: String,
+        dstBitmap: Bitmap,
+        useDht: Boolean,
+    ): Int
+
+    private external fun nativeProcessBitmapEx(
         requestHandle: Long,
         srcBitmap: Bitmap,
         dstBitmap: Bitmap,
@@ -57,6 +90,9 @@ object NativePhotoBridge {
         level: Int,
         sharpness: Float,
         denoise: Float,
+        denoisingStrength: Float,
+        codeFormerWeight: Float,
+        preserveLayoutControlNet: Boolean,
         hdrStrength: Float,
         clarity: Float,
         bloom: Float,
@@ -64,6 +100,14 @@ object NativePhotoBridge {
         vibrance: Float,
         tileSize: Int,
         previewMode: Boolean,
+        useGpu: Boolean,
+        sdSteps: Int,
+        sdCfgScale: Float,
+        sdSeed: Long,
+        sdResolution: Int,
+        prompt: String,
+        negativePrompt: String,
+        modelsRootDir: String,
         progressListener: NativeProgressListener?,
     ): Int
 
@@ -97,11 +141,29 @@ object NativePhotoBridge {
         }
     }
 
+    fun getBigCoreCount(): Int =
+        if (isLoaded) runCatching { nativeGetBigCoreCount() }.getOrDefault(4) else 4
+
     fun hasNeon(): Boolean =
         if (isLoaded) runCatching { nativeHasNeon() }.getOrDefault(false) else false
 
     fun hasVulkanLoader(): Boolean =
         if (isLoaded) runCatching { nativeHasVulkanLoader() }.getOrDefault(false) else false
+
+    fun hasNcnnRuntime(): Boolean =
+        if (isLoaded) runCatching { nativeHasNcnnRuntime() }.getOrDefault(false) else false
+
+    fun hasFaceOnnxRuntime(): Boolean =
+        if (isLoaded) runCatching { nativeHasFaceOnnxRuntime() }.getOrDefault(false) else false
+
+    fun runMicroBenchmark(): Float =
+        if (isLoaded) runCatching { nativeRunMicroBenchmark() }.getOrDefault(0f) else 0f
+
+    fun getLastBackendUsed(): String =
+        if (isLoaded) runCatching { nativeGetLastBackendUsed() }.getOrDefault("") else ""
+
+    fun getSdBackendLabel(): String =
+        if (isLoaded) runCatching { nativeGetSdBackendLabel() }.getOrDefault("SD 1.5 CPU NEON") else "SD 1.5 CPU NEON"
 
     fun prepareModelCache(modelsRootDir: String, packId: String, useGpu: Boolean): Boolean =
         if (isLoaded) {
@@ -141,13 +203,21 @@ object NativePhotoBridge {
         config: PhotoConfig,
         tileSize: Int,
         previewMode: Boolean,
+        modelsRootDir: String = "",
+        useGpu: Boolean = true,
+        sdSteps: Int = 16,
+        sdCfgScale: Float = 6.5f,
+        sdSeed: Long = -1L,
+        sdResolution: Int = 512,
+        prompt: String = "",
+        negativePrompt: String = "",
         requestHandle: Long = 0L,
         progressListener: NativeProgressListener? = null,
     ): Result<Bitmap> {
         if (!isLoaded) {
             return Result.failure(
                 PhotoProcessingException(
-                    PhotoNativeError.INTERNAL_ERROR,
+                    PhotoNativeError.RUNTIME_UNAVAILABLE,
                     "Native library nexo4k_native failed to load",
                 ),
             )
@@ -163,7 +233,7 @@ object NativePhotoBridge {
             EnhancementLevel.ENHANCED -> 1
             EnhancementLevel.RECREATE -> 2
         }
-        val code = nativeProcessBitmap(
+        val code = nativeProcessBitmapEx(
             requestHandle = requestHandle,
             srcBitmap = srcBitmap,
             dstBitmap = dstBitmap,
@@ -171,6 +241,9 @@ object NativePhotoBridge {
             level = levelCode,
             sharpness = config.sharpness,
             denoise = config.denoise,
+            denoisingStrength = config.denoisingStrength,
+            codeFormerWeight = config.codeFormerWeight,
+            preserveLayoutControlNet = config.preserveLayoutControlNet,
             hdrStrength = config.hdrStrength,
             clarity = config.clarity,
             bloom = config.bloom,
@@ -178,16 +251,133 @@ object NativePhotoBridge {
             vibrance = config.vibrance,
             tileSize = tileSize,
             previewMode = previewMode,
+            useGpu = useGpu,
+            sdSteps = sdSteps,
+            sdCfgScale = sdCfgScale,
+            sdSeed = sdSeed,
+            sdResolution = sdResolution,
+            prompt = prompt,
+            negativePrompt = negativePrompt,
+            modelsRootDir = modelsRootDir,
             progressListener = progressListener,
         )
         return if (code == 0) {
             Result.success(dstBitmap)
         } else {
             val err = PhotoNativeError.fromNative(code)
+            val detail = getLastBackendUsed().takeIf { it.isNotBlank() }
+            val msg = if (detail != null) {
+                "Native photo engine error: ${err.name} ($detail)"
+            } else {
+                "Native photo engine error: ${err.name}"
+            }
             Result.failure(
                 PhotoProcessingException(
                     error = err,
-                    message = "Native photo engine error: ${err.name}",
+                    message = msg,
+                ),
+            )
+        }
+    }
+
+    /**
+     * Loads the compiled SPIR-V compute shader (`assets/shaders/photo_post.comp.spv`)
+     * into the native Vulkan post-processing dispatcher once per process.
+     * Safely no-ops if the shader asset was not generated during the build.
+     */
+    fun loadPostShaderFromAssets(context: Context) {
+        if (!isLoaded || shaderLoaded) return
+        synchronized(this) {
+            if (shaderLoaded) return
+            val loaded = runCatching {
+                context.assets.open("shaders/photo_post.comp.spv").use { it.readBytes() }
+            }.getOrNull()
+            if (loaded != null && loaded.isNotEmpty()) {
+                runCatching { nativeSetPostShaderSpirv(loaded) }
+            }
+            shaderLoaded = true
+        }
+    }
+
+    fun isVulkanPostReady(): Boolean =
+        if (isLoaded) runCatching { nativeIsVulkanPostReady() }.getOrDefault(false) else false
+
+    /**
+     * Fast Stage-2 post-processing pass via Vulkan Compute (`photo_post.comp.spv`).
+     * Returns failure cleanly when Vulkan loader or shader asset is unavailable so callers
+     * fall back to the CPU C++20 AgX/OkLab pipeline seamlessly.
+     */
+    fun runPostProcessOnly(
+        srcBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        config: PhotoConfig,
+        exposure: Float = 1.0f + config.hdrStrength * 0.18f,
+    ): Result<Bitmap> {
+        if (!isLoaded || !isVulkanPostReady()) {
+            return Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.RUNTIME_UNAVAILABLE,
+                    "Vulkan compute shader dispatcher unavailable",
+                ),
+            )
+        }
+        val code = nativeRunPostProcessOnly(
+            srcBitmap = srcBitmap,
+            dstBitmap = dstBitmap,
+            hdrStrength = config.hdrStrength,
+            exposure = exposure,
+            vibrance = config.vibrance,
+            deband = config.deband,
+            sharpness = config.sharpness,
+            clarity = config.clarity,
+            bloom = config.bloom,
+        )
+        return if (code == 0) {
+            Result.success(dstBitmap)
+        } else {
+            Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.fromNative(code),
+                    "Vulkan post-process unavailable (code=$code)",
+                ),
+            )
+        }
+    }
+
+    fun releaseVulkanPostCache() {
+        if (isLoaded) {
+            runCatching { nativeReleaseVulkanPostCache() }
+        }
+    }
+
+    fun hasLibRawRuntime(): Boolean =
+        if (isLoaded) runCatching { nativeHasLibRawRuntime() }.getOrDefault(false) else false
+
+    fun readRawDimensions(rawPath: String): Pair<Int, Int>? {
+        if (!isLoaded || rawPath.isBlank()) return null
+        return runCatching {
+            val arr = nativeReadRawDimensions(rawPath)
+            if (arr.size >= 2 && arr[0] > 0 && arr[1] > 0) arr[0] to arr[1] else null
+        }.getOrNull()
+    }
+
+    fun decodeRawToBitmap(rawPath: String, dstBitmap: Bitmap, useDht: Boolean = false): Result<Bitmap> {
+        if (!isLoaded || !hasLibRawRuntime()) {
+            return Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.RUNTIME_UNAVAILABLE,
+                    "LibRaw runtime is not compiled into this build",
+                ),
+            )
+        }
+        val code = nativeDecodeRawToBitmap(rawPath, dstBitmap, useDht)
+        return if (code == 0) {
+            Result.success(dstBitmap)
+        } else {
+            Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.fromNative(code),
+                    "LibRaw decode failed (code=$code)",
                 ),
             )
         }

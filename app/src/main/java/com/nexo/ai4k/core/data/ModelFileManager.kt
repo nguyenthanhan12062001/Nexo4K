@@ -45,7 +45,7 @@ class ModelFileManager(
         var totalUsedBytes = 0L
         val updatedPacks = catalog.map { pack ->
             val stats = NativePhotoBridge.inspectModelPack(rootPath, pack.id)
-                ?: fallbackInspectPack(File(modelsRootDir, pack.id))
+                ?: fallbackInspectPack(File(modelsRootDir, pack.id), pack.id)
             totalUsedBytes += stats.totalBytes
             pack.copy(
                 isInstalled = stats.hasRequiredFiles,
@@ -113,12 +113,12 @@ class ModelFileManager(
                     }
                 }
                 require(importedEntries.isNotEmpty()) {
-                    "ZIP contains no supported files (.mnn, .mtok, .onnx, .param, .bin, .safetensors, .ckpt)"
+                    "ZIP contains no supported files (.gguf, .safetensors, .ckpt, .mnn, .mtok, .onnx, .param, .bin)"
                 }
             } else {
                 val safeName = sanitizeFilename(displayName)
                 require(isSupportedModelFile(safeName)) {
-                    "Unsupported file type. Use .mnn, .mtok, .onnx, .param, .bin, .safetensors, .ckpt, or .zip"
+                    "Unsupported file type. Use .gguf, .safetensors, .ckpt, .mnn, .mtok, .onnx, .param, .bin, or .zip"
                 }
                 val dest = File(packDir, safeName)
                 require(dest.canonicalPath.startsWith(packCanonical + File.separator)) {
@@ -233,19 +233,41 @@ class ModelFileManager(
         manifestFile.writeText(json)
     }
 
-    private fun fallbackInspectPack(packDir: File): NativePhotoBridge.ModelPackDiskStats {
+    private fun fallbackInspectPack(packDir: File, packId: String): NativePhotoBridge.ModelPackDiskStats {
         if (!packDir.exists() || !packDir.isDirectory) {
             return NativePhotoBridge.ModelPackDiskStats(0, 0L, false)
         }
         var count = 0
         var bytes = 0L
         var hasModel = false
-        packDir.walkTopDown().filter { it.isFile && it.name.lowercase(Locale.ROOT) != "manifest.json" }.forEach { f ->
-            count++
-            bytes += f.length()
-            if (isSupportedModelFile(f.name)) hasModel = true
+        var hasSdCheckpoint = false
+        val lowerNames = mutableSetOf<String>()
+        packDir.walkTopDown()
+            .filter {
+                it.isFile &&
+                    it.name.lowercase(Locale.ROOT) != "manifest.json" &&
+                    !it.name.lowercase(Locale.ROOT).endsWith(".tmp") &&
+                    !it.name.lowercase(Locale.ROOT).endsWith(".part")
+            }
+            .forEach { f ->
+                val lower = f.name.lowercase(Locale.ROOT)
+                count++
+                bytes += f.length()
+                lowerNames.add(lower)
+                if (isSupportedModelFile(lower)) hasModel = true
+                if (lower.endsWith(".gguf") || lower.endsWith(".safetensors") || lower.endsWith(".ckpt")) {
+                    hasSdCheckpoint = true
+                }
+            }
+        val requiredOk = when {
+            count == 0 || !hasModel -> false
+            packId == "dreamshaper_sd15" -> hasSdCheckpoint
+            packId == "core_sr" ->
+                (lowerNames.contains("realesrgan-x4plus.param") && lowerNames.contains("realesrgan-x4plus.bin")) ||
+                    (lowerNames.contains("realesr-animevideov3-x4.param") && lowerNames.contains("realesr-animevideov3-x4.bin"))
+            else -> hasModel
         }
-        return NativePhotoBridge.ModelPackDiskStats(count, bytes, count > 0 && hasModel)
+        return NativePhotoBridge.ModelPackDiskStats(count, bytes, requiredOk)
     }
 
     private fun resolveDisplayName(uri: Uri): String? = runCatching {
@@ -286,7 +308,7 @@ class ModelFileManager(
         private const val MIN_FREE_MARGIN_BYTES = 64L * 1024L * 1024L
         private const val MAX_IMPORT_BYTES = 4L * 1024L * 1024L * 1024L
         private val SUPPORTED_EXTENSIONS = listOf(
-            ".mnn", ".mtok", ".onnx", ".param", ".bin", ".safetensors", ".ckpt"
+            ".gguf", ".safetensors", ".ckpt", ".mnn", ".mtok", ".onnx", ".param", ".bin",
         )
 
         fun formatBytes(bytes: Long): String {

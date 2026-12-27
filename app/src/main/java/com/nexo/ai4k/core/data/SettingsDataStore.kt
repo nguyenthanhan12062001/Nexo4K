@@ -3,6 +3,7 @@ package com.nexo.ai4k.core.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -28,6 +29,7 @@ class SettingsDataStore(
         val GPU_BACKEND = stringPreferencesKey("gpu_backend")
         val TILE_SIZE = intPreferencesKey("tile_size")
         val SHOW_TELEMETRY = booleanPreferencesKey("show_telemetry")
+        val BENCHMARK_MP_PER_SEC = floatPreferencesKey("benchmark_mp_per_sec")
     }
 
     val settingsFlow: Flow<AppSettings> = context.nexoDataStore.data.map { prefs ->
@@ -77,6 +79,13 @@ class SettingsDataStore(
 
     suspend fun setShowTelemetry(show: Boolean) {
         context.nexoDataStore.edit { it[Keys.SHOW_TELEMETRY] = show }
+    }
+
+    suspend fun getBenchmarkMpPerSec(): Float =
+        context.nexoDataStore.data.first()[Keys.BENCHMARK_MP_PER_SEC] ?: 0f
+
+    suspend fun setBenchmarkMpPerSec(mpPerSec: Float) {
+        context.nexoDataStore.edit { it[Keys.BENCHMARK_MP_PER_SEC] = mpPerSec.coerceAtLeast(0f) }
     }
 
     suspend fun restoreDefaults() {
@@ -153,13 +162,18 @@ class SettingsDataStore(
             ModelPack(
                 id = "dreamshaper_sd15",
                 name = "Stable Diffusion 1.5",
-                sizeGb = 1.80f,
-                backendTag = "MNN / SAF",
+                sizeGb = 1.57f,
+                backendTag = "GGUF / SAF",
                 isInstalled = false,
                 isRecommendedForPhoto = true,
-                requiredFilesHint = "text_encoder.mnn + unet.mnn + vae_decoder.mnn hoặc *.safetensors",
-                sourceUrl = "https://huggingface.co/taobao-mnn/stable-diffusion-v1-5-mnn-opencl",
-                huggingFaceRepoId = "taobao-mnn/stable-diffusion-v1-5-mnn-opencl",
+                requiredFilesHint = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf (hoặc *.safetensors / *.ckpt)",
+                sourceUrl = "https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF",
+                directFiles = listOf(
+                    com.nexo.ai4k.core.model.ModelFileSource(
+                        fileName = "stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf",
+                        downloadUrl = "https://huggingface.co/second-state/stable-diffusion-v1-5-GGUF/resolve/main/stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf",
+                    ),
+                ),
             ),
             ModelPack(
                 id = "video_rife",

@@ -16,6 +16,8 @@ layout(push_constant) uniform PushParams {
     float vibrance;
     float deband;
     float sharpness;
+    float clarity;
+    float bloom;
     float pad;
 } pc;
 
@@ -91,12 +93,55 @@ vec3 applyOkLabVibrance(vec3 c, float vib) {
     ), 0.0, 1.0);
 }
 
-vec3 casSharpen(ivec2 pos, vec3 e) {
-    ivec2 mxPos = ivec2(pc.width - 1, pc.height - 1);
-    vec3 b = srgbToLinear(imageLoad(uInputImg, clamp(pos + ivec2(0, -1), ivec2(0), mxPos)).rgb);
-    vec3 d = srgbToLinear(imageLoad(uInputImg, clamp(pos + ivec2(-1, 0), ivec2(0), mxPos)).rgb);
-    vec3 f = srgbToLinear(imageLoad(uInputImg, clamp(pos + ivec2(1, 0), ivec2(0), mxPos)).rgb);
-    vec3 h = srgbToLinear(imageLoad(uInputImg, clamp(pos + ivec2(0, 1), ivec2(0), mxPos)).rgb);
+vec3 loadLinear(ivec2 pos, ivec2 mxPos) {
+    return srgbToLinear(imageLoad(uInputImg, clamp(pos, ivec2(0), mxPos)).rgb);
+}
+
+vec3 applyClarityAndBloom(ivec2 pos, vec3 col, ivec2 mxPos) {
+    float cLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 blurSum = vec3(0.0);
+    float wSum = 0.0;
+    vec3 hlSum = vec3(0.0);
+    float hlWSum = 0.0;
+
+    // 5-ring sparse bilateral local mean for edge-aware Clarity + soft wide Gaussian Bloom
+    const ivec2 offsets[8] = ivec2[8](
+        ivec2(-2, -2), ivec2(0, -3), ivec2(2, -2),
+        ivec2(-3,  0),               ivec2(3,  0),
+        ivec2(-2,  2), ivec2(0,  3), ivec2(2,  2)
+    );
+    for (int i = 0; i < 8; ++i) {
+        vec3 s = loadLinear(pos + offsets[i], mxPos);
+        float sLuma = dot(s, vec3(0.2126, 0.7152, 0.0722));
+        float diff = sLuma - cLuma;
+        float w = exp(-(diff * diff) / 0.045);
+        blurSum += s * w;
+        wSum += w;
+
+        float hlMask = smoothstep(0.62, 1.0, sLuma);
+        hlSum += s * hlMask;
+        hlWSum += 1.0;
+    }
+
+    if (pc.clarity > 0.01 && wSum > 1e-4) {
+        vec3 localMean = blurSum / wSum;
+        float midMask = 4.0 * cLuma * (1.0 - cLuma);
+        vec3 detail = clamp(col - localMean, vec3(-0.22), vec3(0.22));
+        col = clamp(col + detail * (pc.clarity * 0.65 * midMask), 0.0, 1.5);
+    }
+
+    if (pc.bloom > 0.01 && hlWSum > 0.0) {
+        vec3 glow = hlSum / hlWSum;
+        col = clamp(col + glow * (pc.bloom * 0.42), 0.0, 1.5);
+    }
+    return col;
+}
+
+vec3 casSharpen(ivec2 pos, vec3 e, ivec2 mxPos) {
+    vec3 b = loadLinear(pos + ivec2(0, -1), mxPos);
+    vec3 d = loadLinear(pos + ivec2(-1, 0), mxPos);
+    vec3 f = loadLinear(pos + ivec2(1, 0), mxPos);
+    vec3 h = loadLinear(pos + ivec2(0, 1), mxPos);
 
     float peak = -1.0 / mix(8.0, 5.0, clamp(pc.sharpness, 0.0, 1.0));
     vec3 mn = min(min(min(b, d), min(f, h)), e);
@@ -110,11 +155,15 @@ void main() {
     ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
     if (pos.x >= pc.width || pos.y >= pc.height) return;
 
+    ivec2 mxPos = ivec2(pc.width - 1, pc.height - 1);
     vec4 srcPx = imageLoad(uInputImg, pos);
     vec3 col = srgbToLinear(srcPx.rgb);
 
     if (pc.sharpness > 0.01) {
-        col = casSharpen(pos, col);
+        col = casSharpen(pos, col, mxPos);
+    }
+    if (pc.clarity > 0.01 || pc.bloom > 0.01) {
+        col = applyClarityAndBloom(pos, col, mxPos);
     }
     if (pc.hdrStrength > 0.01) {
         col = mix(col, applyAgx(col, pc.exposure), pc.hdrStrength * 0.72);

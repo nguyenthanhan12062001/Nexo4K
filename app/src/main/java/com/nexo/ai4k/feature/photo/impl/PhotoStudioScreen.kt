@@ -341,11 +341,11 @@ fun PhotoStudioScreen(
                                 top = 8.dp,
                                 end = if (uiState.isImporting || uiState.isRenderingPreview) 44.dp else 8.dp,
                             )
-                            .heightIn(min = 34.dp)
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color(0xAA0B0B1E))
                             .clickable(onClick = openPicker)
-                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
                             .testTag("photo_change_button"),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -380,6 +380,34 @@ fun PhotoStudioScreen(
                             .align(Alignment.BottomEnd)
                             .padding(8.dp)
                             .testTag("photo_after_pill"),
+                    )
+                }
+            }
+
+            if (uiState.lastBackendUsed.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(NexoTheme.extended.surfaceElevated.copy(alpha = 0.7f))
+                        .border(1.dp, NexoTheme.extended.outlineSubtle, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("photo_backend_chip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = null,
+                        tint = NexoTheme.extended.outlineActive,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.photo_backend_active_fmt, uiState.lastBackendUsed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

@@ -11,6 +11,8 @@ enum class PhotoStageId(val nativeCode: Int) {
     UPSCALE(2),
     HDR_COLOR(3),
     SHARPEN_CAS(4),
+    DIFFUSION(5),
+    FACE_RESTORE(6),
     ;
 
     companion object {
@@ -26,6 +28,8 @@ enum class PhotoNativeError(val nativeCode: Int) {
     OUT_OF_MEMORY(4),
     INTERNAL_ERROR(5),
     IO_ERROR(6),
+    MODEL_MISSING(7),
+    RUNTIME_UNAVAILABLE(8),
     ;
 
     companion object {

@@ -195,6 +195,12 @@ std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::st
         if (ec || sz < 1024ULL * 1024ULL) continue;  // Skip tiny metadata/corrupt files
         if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
 
+        const bool isAux = lower.find("controlnet") != std::string::npos ||
+                           lower.find("control_v11") != std::string::npos ||
+                           lower.find("taesd") != std::string::npos ||
+                           lower.find("lora") != std::string::npos;
+        if (isAux) continue;
+
         if (endsWith(lower, ".gguf") && bestGguf.empty()) {
             bestGguf = entry.path().string();
         } else if (endsWith(lower, ".safetensors") && bestSafetensors.empty()) {
@@ -207,6 +213,46 @@ std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::st
     if (!bestGguf.empty()) return bestGguf;
     if (!bestSafetensors.empty()) return bestSafetensors;
     return bestCkpt;
+}
+
+std::string findSdControlNetTilePath(const std::string& modelsRootDir, const std::string& packId) {
+    if (modelsRootDir.empty() || packId.empty()) return {};
+    std::error_code ec;
+    const fs::path packDir = fs::path(modelsRootDir) / packId;
+    if (!fs::exists(packDir, ec) || !fs::is_directory(packDir, ec)) return {};
+
+    for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        const std::string lower = toLower(entry.path().filename().string());
+        const uint64_t sz = entry.file_size(ec);
+        if (ec || sz < 1024ULL * 1024ULL) continue;
+        if (!hasAnyExt(lower, {".safetensors", ".pth", ".gguf", ".ckpt"})) continue;
+        const bool isControlNet = lower.find("controlnet") != std::string::npos ||
+                                  lower.find("control_v11") != std::string::npos;
+        if (!isControlNet) continue;
+        if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+        return entry.path().string();
+    }
+    return {};
+}
+
+std::string findSdTaesdPath(const std::string& modelsRootDir, const std::string& packId) {
+    if (modelsRootDir.empty() || packId.empty()) return {};
+    std::error_code ec;
+    const fs::path packDir = fs::path(modelsRootDir) / packId;
+    if (!fs::exists(packDir, ec) || !fs::is_directory(packDir, ec)) return {};
+
+    for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        const std::string lower = toLower(entry.path().filename().string());
+        const uint64_t sz = entry.file_size(ec);
+        if (ec || sz < 64ULL * 1024ULL) continue;
+        if (!hasAnyExt(lower, {".safetensors", ".bin", ".pth", ".gguf"})) continue;
+        if (lower.find("taesd") == std::string::npos) continue;
+        if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+        return entry.path().string();
+    }
+    return {};
 }
 
 SrModelPaths findSrModelPaths(const std::string& modelsRootDir, bool preferAnime) {
@@ -250,6 +296,37 @@ SrModelPaths findSrModelPaths(const std::string& modelsRootDir, bool preferAnime
         out.binPath = animeBin.string();
         out.scale = 4;
         out.isAnime = true;
+    }
+    return out;
+}
+
+RifeModelPaths findRifeModelPaths(const std::string& modelsRootDir) {
+    RifeModelPaths out;
+    if (modelsRootDir.empty()) return out;
+    std::error_code ec;
+    const fs::path packDir = fs::path(modelsRootDir) / "video_rife";
+    if (!fs::exists(packDir, ec) || !fs::is_directory(packDir, ec)) return out;
+
+    std::string paramFile;
+    std::string binFile;
+    for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        const std::string lower = toLower(entry.path().filename().string());
+        const uint64_t sz = entry.file_size(ec);
+        if (ec || sz == 0u || !validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+        if (endsWith(lower, ".param")) {
+            if (lower.find("flownet") != std::string::npos || paramFile.empty()) {
+                paramFile = entry.path().string();
+            }
+        } else if (endsWith(lower, ".bin")) {
+            if (lower.find("flownet") != std::string::npos || binFile.empty()) {
+                binFile = entry.path().string();
+            }
+        }
+    }
+    if (!paramFile.empty() && !binFile.empty()) {
+        out.paramPath = paramFile;
+        out.binPath = binFile;
     }
     return out;
 }

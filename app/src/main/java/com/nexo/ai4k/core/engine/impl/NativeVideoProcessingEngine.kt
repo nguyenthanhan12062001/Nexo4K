@@ -345,11 +345,14 @@ class NativeVideoProcessingEngine(
 
                 val prev = prevEnhanced
                 if (doInterpolate && prev != null && interpDst != null) {
-                    NativeVideoBridge.interpolateFrame(
+                    val modelsRoot = java.io.File(appContext.filesDir, "models").absolutePath
+                    NativeVideoBridge.interpolateFrameEx(
                         prevBitmap = prev,
                         currBitmap = enhanced,
                         dstBitmap = interpDst,
                         alpha = 0.5f,
+                        modelsRootDir = modelsRoot,
+                        useGpu = NativePhotoBridge.hasVulkanLoader(),
                     ).getOrThrow()
                     feedFrame(interpDst, outPtsUs)
                     outPtsUs += frameDurationUs

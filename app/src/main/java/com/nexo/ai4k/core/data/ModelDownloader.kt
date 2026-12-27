@@ -331,7 +331,7 @@ class ModelDownloader(
         private const val EMIT_INTERVAL_MS = 120L
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         private val SUPPORTED_REMOTE_EXTENSIONS = listOf(
-            ".mnn", ".weight", ".mtok", ".onnx", ".param", ".bin", ".txt", ".json",
+            ".gguf", ".safetensors", ".ckpt", ".mnn", ".weight", ".mtok", ".onnx", ".param", ".bin", ".txt", ".json",
         )
     }
 }

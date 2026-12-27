@@ -176,7 +176,7 @@
     <string name="models_general_entry">Cài đặt chung</string>
     <string name="models_general_subtitle">Giao diện, ngôn ngữ, hiệu năng</string>
     <string name="models_pack_sheet_title">Quản lý gói mô hình AI</string>
-    <string name="models_pack_sheet_note">Nhập file .mnn / .safetensors / .ckpt / .mtok / .onnx / .param / .bin hoặc .zip qua SAF. Đã xác minh SHA-256 cục bộ.</string>
+    <string name="models_pack_sheet_note">Nhập file .gguf / .safetensors / .ckpt / .mnn / .mtok / .onnx / .param / .bin hoặc .zip qua SAF. Đã xác minh SHA-256 cục bộ.</string>
     <string name="models_pack_installed">Sẵn sàng</string>
     <string name="models_pack_incomplete">Thiếu file</string>
     <string name="models_pack_not_installed">Chưa nhập</string>
@@ -186,22 +186,22 @@
     <string name="models_pack_delete_title">Xóa gói mô hình?</string>
     <string name="models_pack_delete_msg">Bạn chắc chắn muốn xóa “%1$s” (%2$s) khỏi máy?</string>
     <string name="models_pack_deleted_msg">Đã xóa “%1$s”</string>
-    <string name="models_replace_msg">Chọn file .mnn / .safetensors / .onnx / .param mới để thay thế stage thành phần.</string>
-    <string name="models_replace_real_msg">Chọn gói mô hình bên dưới để nhập hoặc thay thế file (.mnn, .safetensors, .ckpt, .onnx, .param, .bin, .zip):</string>
+    <string name="models_replace_msg">Chọn file .gguf / .safetensors / .ckpt / .onnx / .param mới để thay thế stage thành phần.</string>
+    <string name="models_replace_real_msg">Chọn gói mô hình bên dưới để nhập hoặc thay thế file (.gguf, .safetensors, .ckpt, .mnn, .onnx, .param, .bin, .zip):</string>
     <string name="models_import_success_msg">Đã nhập %1$d file (%2$s) · SHA-256: %3$s…</string>
     <string name="models_import_error_msg">Không thể nhập mô hình: %1$s</string>
     <string name="models_deleted_real_msg">Đã xóa toàn bộ mô hình (giải phóng %1$s)</string>
     <string name="models_cache_cleared_real_msg">Đã xóa GPU Cache (giải phóng %1$s)</string>
     <string name="models_guide_title">Mô hình cho Studio Ảnh</string>
-    <string name="models_guide_body">Stable Diffusion 1.5 dùng cho chế độ Tái tạo chi tiết (hỗ trợ gói MNN OpenCL hoặc file .safetensors/.ckpt). Real-ESRGAN dùng cho nâng cấp nhanh, còn CodeFormer tối ưu phục hồi chân dung.</string>
+    <string name="models_guide_body">Stable Diffusion 1.5 chạy chế độ Tái tạo chi tiết qua stable-diffusion.cpp (.gguf / .safetensors / .ckpt, tự nhận ControlNet Tile &amp; TAESD nếu có). CodeFormer + YuNet (và Face Parsing tùy chọn) chạy qua ONNX Runtime Mobile; Real-ESRGAN/RIFE chạy khi bản build bật NCNN.</string>
     <string name="models_guide_badge">Đề xuất</string>
     <string name="models_guide_files_prefix">File cần: %1$s</string>
     <string name="models_open_source_action">Nguồn tải</string>
     <string name="models_open_source_error">Không mở được liên kết nguồn tải</string>
-    <string name="models_usecase_core_sr">Đa năng, nhẹ (~50 MB): ảnh đời thường, phong cảnh, anime</string>
-    <string name="models_usecase_face_codeformer">Chân dung &amp; ảnh cũ (~250 MB): phục hồi mặt mờ, giữ nét gốc</string>
+    <string name="models_usecase_core_sr">Đa năng, nhẹ (~50 MB): Real-ESRGAN (.param + .bin khi bản build có NCNN)</string>
+    <string name="models_usecase_face_codeformer">Chân dung &amp; ảnh cũ (~250 MB): CodeFormer + YuNet qua ONNX Runtime Mobile (fallback FaceDetector/C++20 nếu thiếu file)</string>
     <string name="models_usecase_pro_upscale">Nâng cao (~80 MB): sắc nét chi tiết mịn, kiến trúc, texture</string>
-    <string name="models_usecase_dreamshaper_sd15">Mô hình chính Tái tạo chi tiết (~1.8 GB): Stable Diffusion 1.5 (.mnn / .safetensors)</string>
+    <string name="models_usecase_dreamshaper_sd15">Mô hình chính Tái tạo chi tiết (~1.57 GB): Stable Diffusion 1.5 (tải trực tiếp Q4_0 .gguf, hoặc nhập .safetensors / .ckpt)</string>
     <string name="models_usecase_video_rife">Dành cho Studio Video (~20 MB): nội suy 30fps → 60fps</string>
     <string name="models_note_manual_import">Nhấn “Tải về” để tải trực tiếp từ Hugging Face trong app, hoặc “Nhập file” nếu bạn đã có sẵn file trên máy.</string>
     <string name="models_download_action">Tải về</string>
@@ -247,28 +247,47 @@
     <string name="native_stage_prepare">Chuẩn bị bộ đệm Linear RGB (C++)</string>
     <string name="native_stage_denoise">Khử nhiễu Bilateral (C++)</string>
     <string name="native_stage_upscale">Phóng lớn Catmull-Rom (C++)</string>
-    <string name="native_stage_hdr">HDR ACES · Clarity · Bloom · Deband</string>
+    <string name="native_stage_hdr">HDR AgX · OkLab · Guided Filter · Bloom</string>
     <string name="native_stage_cas">Làm nét thích ứng AMD CAS (C++)</string>
+    <string name="native_stage_diffusion">Tái tạo chi tiết SD 1.5 (C++)</string>
+    <string name="native_stage_diffusion_step">Bước khử nhiễu %1$d / %2$d</string>
+    <string name="native_stage_face_restore">Phục hồi chân dung (ONNX CodeFormer / C++)</string>
     <string name="native_stage_chunk_progress">Khối %1$d / %2$d</string>
     <string name="native_stage_hdr_pass">Bước HDR %1$d / %2$d</string>
     <string name="native_stage_saving">Đang lưu ảnh kết quả…</string>
     <string name="native_stage_error">Lỗi xử lý ảnh trong engine C++</string>
+    <string name="native_error_model_missing">Thiếu tệp mô hình SD 1.5 (.gguf / .safetensors / .ckpt). Vui lòng nhập mô hình trong Cài đặt.</string>
+    <string name="native_error_runtime_unavailable">Thư viện xử lý native nexo4k_native chưa sẵn sàng trên thiết bị này.</string>
+    <string name="native_error_oom">Không đủ bộ nhớ RAM cho độ phân giải này. Hãy hạ độ phân giải hoặc đóng ứng dụng nền.</string>
     <string name="photo_exporting_msg">Đang xuất ảnh vào Thư viện (Pictures/Nexo4K)…</string>
     <string name="photo_exported_msg">Đã lưu ảnh vào Pictures/Nexo4K</string>
     <string name="photo_export_error_msg">Không thể lưu ảnh: %1$s</string>
     <string name="photo_result_ready">Đã có ảnh xử lý C++</string>
+    <string name="photo_backend_active_fmt">Đang dùng: %1$s</string>
     <string name="photo_share_chooser_title">Chia sẻ ảnh từ Nexo4K</string>
     <string name="photo_share_error_msg">Không thể chia sẻ ảnh: %1$s</string>
     <string name="photo_compare_zoom_hint">Chụm 2 ngón để phóng to (1×–4×), chạm đúp đặt lại, kéo thanh trượt để so sánh</string>
     <string name="photo_export_dims_format">Kích thước: %1$d×%2$d → %3$d×%4$d px</string>
-    <string name="photo_export_heif_webp_note">Lưu ý: Android Bitmap.compress chưa hỗ trợ ghi HEIF trực tiếp nên tệp sẽ được xuất ở định dạng WebP hiện đại (.webp).</string>
-    <string name="photo_missing_sd15_notice">Chế độ Tái tạo chi tiết sử dụng Stable Diffusion 1.5. Chạm “Mô hình” để nhập file hoặc tải gói SD 1.5.</string>
+    <string name="photo_export_8k_note">Lưu ý 8K: Giới hạn an toàn tối đa 64MP theo bộ đệm C++20. Nên đóng ứng dụng nền trên máy dưới 8GB RAM.</string>
+    <string name="photo_export_12k_note">Lưu ý 12K: Yêu cầu RAM trống ≥ 6GB để xuất cạnh dài tối đa 12288px (giới hạn 64MP). Máy RAM thấp tự động hạ xuống mức an toàn.</string>
+    <string name="photo_export_16bit_note">Xuất lossless 16-bit/kênh chuẩn PNG/TIFF (hỗ trợ Display P3 cho PNG). Pipeline nội bộ chạy FP16 (RGBA_F16) end-to-end tối đa 24MP khi RAM trống ≥ 3GB và không chạy CodeFormer ONNX; các trường hợp còn lại tự nâng chuẩn lossless từ ARGB_8888.</string>
+    <string name="photo_recreate_preview_note">Xem trước nhanh dùng bộ lọc C++20; nhấn “Xử lý ảnh ngay” để chạy SD 1.5 Img2Img đầy đủ.</string>
+    <string name="photo_export_heif_native_note">Mã hóa HEIC phần cứng trực tiếp (.heic) qua Android MediaCodec / MediaMuxer (API 28+).</string>
+    <string name="photo_export_heif_webp_note">Lưu ý: Thiết bị này chưa có bộ mã hóa HEIC phần cứng nên tệp sẽ được xuất ở định dạng WebP hiện đại (.webp).</string>
+    <string name="photo_export_ultrahdr_note">Xuất JPEG Ultra HDR chuẩn ISO 21496-1 (Gainmap Android 14+) giữ vùng sáng HDR chân thực trên màn hình AMOLED/HDR (dùng headroom FP16 gốc khi RGBA_F16 bật).</string>
+    <string name="photo_export_ultrahdr_fallback_note">Lưu ý: Thiết bị dưới Android 14 chưa hỗ trợ Gainmap Ultra HDR nên tệp sẽ được xuất ở định dạng JPEG tiêu chuẩn (.jpg).</string>
+    <string name="photo_missing_sd15_notice">Chế độ Tái tạo chi tiết sử dụng Stable Diffusion 1.5 (.gguf / .safetensors / .ckpt). Chạm “Mô hình” để nhập tệp.</string>
     <string name="photo_missing_codeformer_notice">Ảnh chân dung đề xuất gói CodeFormer + YuNet (~250 MB). Hiện đang chạy Bilateral &amp; C++20 HDR/CAS.</string>
     <string name="photo_missing_model_short_note">Chưa có gói trọng số phù hợp. Nhấn “Mô hình” để xem gói đề xuất &amp; nguồn tải.</string>
     <string name="photo_recommend_core_sr">Gợi ý cho chế độ này: Real-ESRGAN (~50 MB) · Nguồn: Hugging Face / GitHub.</string>
-    <string name="photo_recommend_face">Gợi ý cho chân dung: CodeFormer + YuNet (~250 MB) · Hiện dùng C++20 Bilateral.</string>
-    <string name="photo_recommend_recreate">Gợi ý cho Tái tạo chi tiết: Stable Diffusion 1.5 (.mnn OpenCL hoặc .safetensors).</string>
+    <string name="photo_recommend_face">Gợi ý cho chân dung: CodeFormer + YuNet (~250 MB) · Hiện dùng tinh chỉnh C++20 an toàn.</string>
+    <string name="photo_recommend_recreate">Gợi ý cho Tái tạo chi tiết: Stable Diffusion 1.5 (.gguf / .safetensors / .ckpt cho stable-diffusion.cpp).</string>
     <string name="photo_open_models_action">Mô hình</string>
+    <string name="photo_histogram_title">Histogram RGB &amp; Độ sáng</string>
+    <string name="photo_histogram_clip_fmt">Cháy tối %1$s%% · Cháy sáng %2$s%%</string>
+    <string name="photo_zebra_toggle">Cảnh báo cháy sáng/tối</string>
+    <string name="photo_roi_loupe_label">ROI 100%</string>
+    <string name="photo_hdr_gainmap_badge">HDR Gainmap</string>
 
     <!-- Native C++ Video Studio -->
     <string name="cd_video_share">Chia sẻ video</string>
@@ -307,11 +326,20 @@
     <string name="video_error_invalid_meta">Không đọc được thông số tệp video.</string>
     <string name="video_error_no_encoder">Không tìm thấy bộ mã hóa H.265/H.264 phù hợp trên thiết bị.</string>
 
-    <!-- Snapdragon 778G (SM7325) Hardware Optimization -->
+    <!-- Snapdragon 778G (SM7325) & Adaptive Hardware Optimization -->
     <string name="settings_soc_badge_sm7325">Hồ sơ SM7325 · Adreno 642L · Kryo 670</string>
-    <string name="settings_soc_workers_max">%1$d nhân work-stealing (tối đa) · %2$d°C</string>
+    <string name="settings_soc_workers_max">%1$d luồng work-stealing (theo nhiệt) · %2$d°C</string>
     <string name="settings_soc_details_fmt">SIMD: %1$s\nĐiều phối CPU: %2$s\nMã hóa video ưu tiên: %3$s</string>
-    <string name="settings_snap778g_apply_cta">Áp dụng tối đa hiệu năng (Vulkan · %1$dpx)</string>
-    <string name="settings_snap778g_active">Đang chạy tối đa hiệu năng</string>
-    <string name="settings_snap778g_applied_msg">Đã bật tối đa hiệu năng Snapdragon 778G (NCNN + Vulkan &amp; full nhân work-stealing)</string>
+    <string name="settings_soc_ram_fmt">RAM trống: %1$s / %2$s GB · %3$s · Nhiệt: %4$s</string>
+    <string name="settings_soc_thermal_normal">Bình thường</string>
+    <string name="settings_soc_thermal_warm">Ấm</string>
+    <string name="settings_soc_thermal_throttled">Giảm xung</string>
+    <string name="settings_soc_runtimes_fmt">Runtime: Vulkan=%1$s · NCNN=%2$s · %3$s · Face=%4$s · %5$d nhân lớn</string>
+    <string name="settings_soc_last_backend_fmt">Lần xử lý gần nhất: %1$s</string>
+    <string name="settings_snap778g_apply_cta">Áp dụng cấu hình tối ưu (%1$dpx)</string>
+    <string name="settings_snap778g_active">Đang dùng cấu hình tối ưu đề xuất</string>
+    <string name="settings_snap778g_applied_msg">Đã áp dụng cấu hình backend và tile tối ưu theo thiết bị</string>
+    <string name="settings_benchmark_cta">Đo tốc độ xử lý C++20 (Benchmark)</string>
+    <string name="settings_benchmark_running">Đang đo tốc độ…</string>
+    <string name="settings_benchmark_result_fmt">Đo lại benchmark (Gần nhất: %1$s MP/s)</string>
 </resources>

@@ -6,6 +6,7 @@ import com.nexo.ai4k.core.model.EnhancementLevel
 import com.nexo.ai4k.core.model.ExportFormat
 import com.nexo.ai4k.core.model.ExportResolution
 import com.nexo.ai4k.core.model.PhotoConfig
+import com.nexo.ai4k.feature.photo.impl.PhotoHistogramData
 
 enum class PhotoSheet {
     NONE,
@@ -21,6 +22,11 @@ data class PhotoStudioUiState(
     val resultUri: String? = null,
     val previewOriginal: Bitmap? = null,
     val previewEnhanced: Bitmap? = null,
+    val roiBitmap: Bitmap? = null,
+    val histogram: PhotoHistogramData = PhotoHistogramData(),
+    val showClippingZebra: Boolean = false,
+    val colorSpaceLabel: String = "sRGB",
+    val hasHdrGainmap: Boolean = false,
     val isRenderingPreview: Boolean = false,
     val isImporting: Boolean = false,
     val isExporting: Boolean = false,
@@ -45,6 +51,7 @@ data class PhotoStudioUiState(
     val exportResolution: ExportResolution = ExportResolution.QHD_2K,
     val exportFormat: ExportFormat = ExportFormat.PNG,
     val exportQuality: Int = 92,
+    val lastBackendUsed: String = "",
     val activeSheet: PhotoSheet = PhotoSheet.NONE,
 ) {
     val hasPhoto: Boolean

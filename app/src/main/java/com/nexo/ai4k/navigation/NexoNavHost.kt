@@ -356,6 +356,7 @@ fun NexoNavHost(
                 onTileSizeSelect = settingsViewModel::setTileSize,
                 onShowTelemetryChange = settingsViewModel::setShowTelemetry,
                 onApplySnap778gProfile = { settingsViewModel.applySnap778gProfile() },
+                onRunBenchmark = { settingsViewModel.runMicroBenchmark() },
                 onRestoreDefaults = {
                     settingsViewModel.restoreDefaults { onLanguageChanged() }
                 },

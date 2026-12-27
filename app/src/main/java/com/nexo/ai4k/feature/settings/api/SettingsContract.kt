@@ -14,6 +14,7 @@ data class SettingsUiState(
     val cacheBytes: Long = 0L,
     val totalStorageGb: Float = SettingsDataStore.TOTAL_MODEL_QUOTA_GB,
     val isModelOpBusy: Boolean = false,
+    val isBenchmarking: Boolean = false,
     val activeDownload: ModelDownloadProgress? = null,
     val socProfile: SocProfile? = null,
 )

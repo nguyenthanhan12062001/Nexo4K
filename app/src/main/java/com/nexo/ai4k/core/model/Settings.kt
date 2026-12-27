@@ -30,16 +30,26 @@ data class AppSettings(
 data class SocProfile(
     val chipLabel: String = "Unknown",
     val abiLabel: String = "arm64-v8a",
+    val tierLabel: String = "Midrange",
     val isSnapdragon778G: Boolean = false,
     val isQualcomm: Boolean = false,
     val hasNeon: Boolean = false,
+    val hasVulkanLoader: Boolean = false,
+    val hasNcnnRuntime: Boolean = false,
+    val hasFaceOnnxRuntime: Boolean = false,
+    val sdBackendLabel: String = "SD 1.5 CPU NEON",
+    val lastBackendUsed: String = "",
+    val bigCoreCount: Int = 4,
     val totalRamGb: Float = 8f,
+    val availableRamGb: Float = 4f,
     val temperatureCelsius: Int = 35,
+    val thermalStatusCode: Int = 0,
     val optimalWorkers: Int = 4,
     val thermalThrottled: Boolean = false,
     val recommendedTileSize: Int = 384,
     val recommendedBackend: GpuBackend = GpuBackend.NCNN_VULKAN,
     val preferredVideoEncoder: String = "H.264/AVC",
+    val benchmarkMpPerSec: Float = 0f,
 )
 
 data class ModelFileSource(

@@ -44,17 +44,17 @@ class SettingsViewModel(
         ),
     )
     private val isBusy = MutableStateFlow(false)
+    private val isBenchmarking = MutableStateFlow(false)
     private val activeDownload = MutableStateFlow<ModelDownloadProgress?>(null)
     private val socProfile = MutableStateFlow<SocProfile?>(null)
     private var downloadJob: Job? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        settingsDataStore.settingsFlow,
-        storageSnapshot,
-        isBusy,
-        activeDownload,
-        socProfile,
-    ) { settings, snapshot, busy, dl, profile ->
+        combine(settingsDataStore.settingsFlow, storageSnapshot, isBusy) { s, snap, b -> Triple(s, snap, b) },
+        combine(isBenchmarking, activeDownload, socProfile) { bench, dl, prof -> Triple(bench, dl, prof) },
+    ) { first, second ->
+        val (settings, snapshot, busy) = first
+        val (bench, dl, profile) = second
         val usedGb = (snapshot.usedBytes / (1024.0 * 1024.0 * 1024.0)).toFloat()
         SettingsUiState(
             settings = settings,
@@ -64,6 +64,7 @@ class SettingsViewModel(
             cacheBytes = snapshot.cacheBytes,
             totalStorageGb = SettingsDataStore.TOTAL_MODEL_QUOTA_GB,
             isModelOpBusy = busy,
+            isBenchmarking = bench,
             activeDownload = dl,
             socProfile = profile,
         )
@@ -83,24 +84,56 @@ class SettingsViewModel(
     fun refreshSocProfile() {
         val ctx = appContext ?: return
         viewModelScope.launch {
+            val savedBench = withContext(Dispatchers.IO) { settingsDataStore.getBenchmarkMpPerSec() }
             val profile = withContext(Dispatchers.Default) {
                 DeviceTelemetryReader.detectSocProfile(
                     context = ctx,
                     hasNeon = NativePhotoBridge.hasNeon(),
+                    hasVulkanLoader = NativePhotoBridge.hasVulkanLoader(),
+                    hasNcnnRuntime = NativePhotoBridge.hasNcnnRuntime(),
+                    hasFaceOnnxRuntime = NativePhotoBridge.hasFaceOnnxRuntime() ||
+                        runCatching { Class.forName("ai.onnxruntime.OrtEnvironment") }.isSuccess,
+                    sdBackendLabel = NativePhotoBridge.getSdBackendLabel(),
+                    lastBackendUsed = NativePhotoBridge.getLastBackendUsed(),
+                    bigCoreCount = NativePhotoBridge.getBigCoreCount(),
+                    benchmarkMpPerSec = savedBench,
                 )
             }
             socProfile.value = profile
         }
     }
 
+    fun runMicroBenchmark(onDone: (Float) -> Unit = {}) {
+        val ctx = appContext ?: return
+        if (isBenchmarking.value) return
+        isBenchmarking.value = true
+        viewModelScope.launch {
+            val mpPerSec = withContext(Dispatchers.Default) {
+                NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.computeAdaptiveWorkerLimit(ctx))
+                NativePhotoBridge.runMicroBenchmark()
+            }
+            if (mpPerSec > 0f) {
+                withContext(Dispatchers.IO) { settingsDataStore.setBenchmarkMpPerSec(mpPerSec) }
+            }
+            refreshSocProfile()
+            isBenchmarking.value = false
+            onDone(mpPerSec)
+        }
+    }
+
     fun applySnap778gProfile(onApplied: () -> Unit = {}) {
+        val ctx = appContext
         viewModelScope.launch {
             val profile = socProfile.value
-            val tile = profile?.recommendedTileSize ?: 1024
-            val backend = GpuBackend.NCNN_VULKAN
+            val tile = profile?.recommendedTileSize ?: 512
+            val backend = profile?.recommendedBackend ?: GpuBackend.NCNN_VULKAN
             settingsDataStore.setGpuBackend(backend)
             settingsDataStore.setTileSize(tile)
-            NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.readMaxWorkerCount())
+            if (ctx != null) {
+                NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.computeAdaptiveWorkerLimit(ctx))
+            } else {
+                NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.readMaxWorkerCount())
+            }
             refreshSocProfile()
             onApplied()
         }

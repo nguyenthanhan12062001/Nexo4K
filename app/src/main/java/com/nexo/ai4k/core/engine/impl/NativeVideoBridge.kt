@@ -31,11 +31,25 @@ object NativeVideoBridge {
         alpha: Float,
     ): Int
 
+    private external fun nativeHasRifeRuntime(): Boolean
+
+    private external fun nativeInterpolateVideoFrameEx(
+        prevBitmap: Bitmap,
+        currBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        alpha: Float,
+        modelsRootDir: String,
+        useGpu: Boolean,
+    ): Int
+
     private external fun nativeConvertBitmapToYuv420(
         srcBitmap: Bitmap,
         yuvOut: ByteArray,
         semiPlanar: Boolean,
     ): Int
+
+    fun hasRifeRuntime(): Boolean =
+        if (isLoaded) runCatching { nativeHasRifeRuntime() }.getOrDefault(false) else false
 
     fun enhanceFrame(
         srcBitmap: Bitmap,
@@ -93,6 +107,44 @@ object NativeVideoBridge {
             dstBitmap = dstBitmap,
             alpha = alpha,
         )
+        return if (code == 0) {
+            Result.success(dstBitmap)
+        } else {
+            val err = PhotoNativeError.fromNative(code)
+            Result.failure(
+                PhotoProcessingException(err, "Native video interpolate error: ${err.name}"),
+            )
+        }
+    }
+
+    fun interpolateFrameEx(
+        prevBitmap: Bitmap,
+        currBitmap: Bitmap,
+        dstBitmap: Bitmap,
+        alpha: Float = 0.5f,
+        modelsRootDir: String = "",
+        useGpu: Boolean = true,
+    ): Result<Bitmap> {
+        if (!isLoaded) {
+            return Result.failure(
+                PhotoProcessingException(
+                    PhotoNativeError.INTERNAL_ERROR,
+                    "Native library nexo4k_native failed to load",
+                ),
+            )
+        }
+        val code = runCatching {
+            nativeInterpolateVideoFrameEx(
+                prevBitmap = prevBitmap,
+                currBitmap = currBitmap,
+                dstBitmap = dstBitmap,
+                alpha = alpha,
+                modelsRootDir = modelsRootDir,
+                useGpu = useGpu,
+            )
+        }.getOrElse {
+            nativeInterpolateVideoFrame(prevBitmap, currBitmap, dstBitmap, alpha)
+        }
         return if (code == 0) {
             Result.success(dstBitmap)
         } else {

@@ -8,9 +8,16 @@ import com.nexo.ai4k.core.data.PhotoMediaHelper
 import com.nexo.ai4k.core.data.ProjectRepository
 import com.nexo.ai4k.core.data.SettingsDataStore
 import com.nexo.ai4k.core.engine.api.NativeProgressListener
+import com.nexo.ai4k.core.engine.api.PhotoNativeError
+import com.nexo.ai4k.core.engine.api.PhotoProcessingException
 import com.nexo.ai4k.core.engine.api.PhotoProcessor
 import com.nexo.ai4k.core.engine.api.PhotoStageId
 import com.nexo.ai4k.core.engine.api.ProcessingEngine
+import com.nexo.ai4k.core.model.ContentType
+import com.nexo.ai4k.core.model.EnhancementLevel
+import com.nexo.ai4k.core.model.ExportFormat
+import com.nexo.ai4k.core.model.ExportResolution
+import com.nexo.ai4k.core.model.GpuBackend
 import com.nexo.ai4k.core.model.MediaType
 import com.nexo.ai4k.core.model.PhotoConfig
 import com.nexo.ai4k.core.model.ProcessingState
@@ -28,9 +35,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Real native C++20 Photo Processing Engine.
- * Routes Photo projects directly through libnexo4k_native.so (JNI), emitting live stage labels,
- * real chunk/tile progress, real ETA, and saving the output image file to app storage + Room.
- * Falls back to SimulatedProcessingEngine only for Video projects until the native Video phase.
+ * Routes Photo projects directly through libnexo4k_native.so (JNI nativeProcessBitmapEx),
+ * passing modelsRootDir, useGpu, adaptive tile/worker limits, and emitting live stage labels,
+ * real chunk/step progress, real ETA, and honest backendUsed telemetry.
  */
 class NativePhotoProcessingEngine(
     private val appContext: Context,
@@ -39,14 +46,6 @@ class NativePhotoProcessingEngine(
     private val settingsDataStore: SettingsDataStore,
     private val videoFallbackEngine: ProcessingEngine,
 ) : PhotoProcessor, ProcessingEngine {
-
-    private val stageOrder = listOf(
-        PhotoStageId.PREPARE,
-        PhotoStageId.DENOISE,
-        PhotoStageId.UPSCALE,
-        PhotoStageId.HDR_COLOR,
-        PhotoStageId.SHARPEN_CAS,
-    )
 
     private val activePreviewHandle = AtomicLong(0L)
     private val activeExportHandle = AtomicLong(0L)
@@ -61,14 +60,19 @@ class NativePhotoProcessingEngine(
         if (prevHandle > 0L) {
             NativePhotoBridge.cancelRequest(prevHandle)
         }
+        val modelsRoot = File(appContext.filesDir, "models").absolutePath
+        NativePhotoBridge.loadPostShaderFromAssets(appContext)
+        val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, tileSize).coerceAtMost(512)
         val dst = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         return try {
             NativePhotoBridge.processBitmap(
                 srcBitmap = source,
                 dstBitmap = dst,
                 config = config,
-                tileSize = tileSize,
+                tileSize = adaptiveTile,
                 previewMode = true,
+                modelsRootDir = modelsRoot,
+                useGpu = NativePhotoBridge.hasVulkanLoader(),
                 requestHandle = handle,
             ).onFailure {
                 dst.recycle()
@@ -115,6 +119,7 @@ class NativePhotoProcessingEngine(
         config: PhotoConfig,
         tileSize: Int,
     ): Flow<ProcessingState> = channelFlow {
+        val stageOrder = buildStageOrder(config)
         val stageLabels = stageOrder.map { labelFor(it) }
 
         fun buildSteps(activeIdx: Int, completed: Boolean): List<Step> =
@@ -153,19 +158,48 @@ class NativePhotoProcessingEngine(
                 return@channelFlow
             }
 
-            // Decode safely with EXIF orientation (cap input decode at 2048px for predictable RAM on mobile)
+            val settings = settingsDataStore.settingsFlow.first()
+            val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
+            val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, tileSize)
+            val adaptiveWorkers = DeviceTelemetryReader.computeAdaptiveWorkerLimit(appContext)
+            val maxDecodeEdge = PhotoMediaHelper.computeMaxDecodeEdge(appContext, config.exportResolution)
+            val availRam = DeviceTelemetryReader.readAvailableRamGb(appContext)
+            val maxOutputEdge = when {
+                availRam < 2.2f -> 4096
+                availRam >= 6.0f && config.exportResolution == ExportResolution.UHD_12K -> 12288
+                else -> 7680
+            }
+
+            // Decode safely with EXIF orientation & memory-budgeted edge (no hardcoded 2048px cap on 8GB/12GB+ RAM)
             srcBitmap = PhotoMediaHelper.decodeOrientedBitmap(
                 context = appContext,
                 uriString = config.photoUri,
-                maxLongEdge = 2048,
+                maxLongEdge = maxDecodeEdge,
             ).getOrThrow()
 
             val (dstW, dstH) = PhotoMediaHelper.computeTargetDimensions(
                 srcWidth = srcBitmap.width,
                 srcHeight = srcBitmap.height,
                 resolution = config.exportResolution,
+                maxLongEdge = maxOutputEdge,
             )
-            dstBitmap = Bitmap.createBitmap(dstW, dstH, Bitmap.Config.ARGB_8888)
+            val modelsRoot = File(appContext.filesDir, "models").absolutePath
+            val wantsFaceRestore = (config.contentType == ContentType.PORTRAIT || config.contentType == ContentType.AUTO) &&
+                config.codeFormerWeight > 0.05f &&
+                OnnxFaceRestorer.isCodeFormerAvailable(modelsRoot)
+            val wantsF16 = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+                !wantsFaceRestore &&
+                availRam >= 3.0f &&
+                dstW.toLong() * dstH.toLong() <= 24_000_000L &&
+                (config.exportFormat == ExportFormat.PNG_16 ||
+                    config.exportFormat == ExportFormat.TIFF_16 ||
+                    config.exportFormat == ExportFormat.JPEG_ULTRA_HDR)
+            val dstConfig = if (wantsF16 && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                Bitmap.Config.RGBA_F16
+            } else {
+                Bitmap.Config.ARGB_8888
+            }
+            dstBitmap = Bitmap.createBitmap(dstW, dstH, dstConfig)
 
             val listener = object : NativeProgressListener {
                 override fun onProgress(
@@ -178,8 +212,16 @@ class NativePhotoProcessingEngine(
                     etaSeconds: Int,
                 ) {
                     val stage = PhotoStageId.fromNative(stageCode)
+                    val mappedIdx = stageOrder.indexOf(stage).takeIf { it >= 0 }
+                        ?: stageIndex.coerceIn(0, stageOrder.lastIndex)
                     val detail = when (stage) {
                         PhotoStageId.PREPARE -> "${srcBitmap?.width ?: 0}×${srcBitmap?.height ?: 0} → ${dstW}×${dstH}"
+                        PhotoStageId.DIFFUSION -> localizedContext.getString(
+                            R.string.native_stage_diffusion_step,
+                            workDone,
+                            workTotal,
+                        )
+                        PhotoStageId.FACE_RESTORE -> localizedContext.getString(R.string.native_stage_face_restore)
                         PhotoStageId.DENOISE,
                         PhotoStageId.UPSCALE,
                         PhotoStageId.SHARPEN_CAS -> localizedContext.getString(
@@ -197,33 +239,65 @@ class NativePhotoProcessingEngine(
                         ProcessingState(
                             progress = (overallProgress * 0.94f).coerceIn(0.01f, 0.94f),
                             etaSeconds = etaSeconds.takeIf { it > 0 },
-                            steps = buildSteps(stageIndex, completed = false),
+                            steps = buildSteps(mappedIdx, completed = false),
                             stageDetail = detail,
                         ),
                     )
                 }
             }
 
-            NativePhotoBridge.setWorkerLimit(DeviceTelemetryReader.readMaxWorkerCount())
-            val modelsRoot = File(appContext.filesDir, "models").absolutePath
-            val packId = if (config.level == com.nexo.ai4k.core.model.EnhancementLevel.RECREATE) "dreamshaper_sd15" else "core_sr"
+            NativePhotoBridge.setWorkerLimit(adaptiveWorkers)
+            NativePhotoBridge.loadPostShaderFromAssets(appContext)
+            val packId = if (config.level == EnhancementLevel.RECREATE) "dreamshaper_sd15" else "core_sr"
             NativePhotoBridge.prepareModelCache(
                 modelsRootDir = modelsRoot,
                 packId = packId,
-                useGpu = NativePhotoBridge.hasVulkanLoader(),
+                useGpu = useGpu,
             )
 
             val result = NativePhotoBridge.processBitmap(
                 srcBitmap = srcBitmap,
                 dstBitmap = dstBitmap,
                 config = config,
-                tileSize = tileSize,
+                tileSize = adaptiveTile,
                 previewMode = false,
+                modelsRootDir = modelsRoot,
+                useGpu = useGpu,
+                sdResolution = if (availRam < 2.5f) 384 else 512,
                 requestHandle = exportHandle,
                 progressListener = listener,
             )
 
             val processed = result.getOrThrow()
+            var backendUsed = NativePhotoBridge.getLastBackendUsed().ifBlank { "AgX + OkLab NEON" }
+
+            // Real ONNX Runtime Mobile CodeFormer + YuNet face restoration pass
+            if (wantsFaceRestore &&
+                processed.config == Bitmap.Config.ARGB_8888 &&
+                !NativePhotoBridge.isRequestCancelled(exportHandle)
+            ) {
+                val faceStageIdx = stageOrder.indexOf(PhotoStageId.FACE_RESTORE).takeIf { it >= 0 }
+                    ?: stageLabels.lastIndex
+                send(
+                    ProcessingState(
+                        progress = 0.945f,
+                        etaSeconds = 2,
+                        steps = buildSteps(faceStageIdx, completed = false),
+                        stageDetail = localizedContext.getString(R.string.native_stage_face_restore),
+                    ),
+                )
+                val faceRes = OnnxFaceRestorer.restoreFacesInPlace(
+                    targetBitmap = processed,
+                    modelsRootDir = modelsRoot,
+                    fidelityWeight = config.codeFormerWeight,
+                    threads = adaptiveWorkers,
+                    useNnapi = settings.gpuBackend != GpuBackend.CPU_FALLBACK,
+                    isCancelled = { NativePhotoBridge.isRequestCancelled(exportHandle) },
+                ).getOrNull()
+                if (faceRes != null && faceRes.restoredFaces > 0) {
+                    backendUsed = "$backendUsed + CodeFormer ONNX (${faceRes.usedDetector})"
+                }
+            }
 
             send(
                 ProcessingState(
@@ -240,6 +314,7 @@ class NativePhotoProcessingEngine(
                 projectId = projectId,
                 format = config.exportFormat,
                 quality = config.exportQuality,
+                sourceUriString = config.photoUri,
             ).getOrThrow()
 
             val updatedConfig = config.copy(
@@ -257,13 +332,29 @@ class NativePhotoProcessingEngine(
                     etaSeconds = 0,
                     steps = buildSteps(stageLabels.lastIndex, completed = true),
                     isCompleted = true,
-                    stageDetail = "${processed.width}×${processed.height} · ${config.exportFormat.label}",
+                    stageDetail = "${processed.width}×${processed.height} · ${config.exportFormat.label} · $backendUsed",
                     resultUri = savedUri,
                 ),
             )
         } catch (ce: CancellationException) {
             NativePhotoBridge.cancelRequest(exportHandle)
             throw ce
+        } catch (pe: PhotoProcessingException) {
+            val friendlyMsg = when (pe.error) {
+                PhotoNativeError.MODEL_MISSING -> localizedContext.getString(R.string.native_error_model_missing)
+                PhotoNativeError.RUNTIME_UNAVAILABLE -> localizedContext.getString(R.string.native_error_runtime_unavailable)
+                PhotoNativeError.OUT_OF_MEMORY -> localizedContext.getString(R.string.native_error_oom)
+                PhotoNativeError.CANCELLED -> localizedContext.getString(R.string.processing_cancel_title)
+                else -> pe.message ?: localizedContext.getString(R.string.native_stage_error)
+            }
+            send(
+                ProcessingState(
+                    progress = 0f,
+                    etaSeconds = null,
+                    steps = buildSteps(0, completed = false),
+                    errorMessage = friendlyMsg,
+                ),
+            )
         } catch (t: Throwable) {
             send(
                 ProcessingState(
@@ -283,10 +374,29 @@ class NativePhotoProcessingEngine(
         }
     }.flowOn(Dispatchers.Default)
 
+    private fun buildStageOrder(config: PhotoConfig): List<PhotoStageId> = buildList {
+        add(PhotoStageId.PREPARE)
+        if (config.level == EnhancementLevel.RECREATE) {
+            add(PhotoStageId.DIFFUSION)
+        } else {
+            add(PhotoStageId.DENOISE)
+        }
+        add(PhotoStageId.UPSCALE)
+        if ((config.contentType == ContentType.PORTRAIT || config.contentType == ContentType.AUTO) &&
+            config.codeFormerWeight > 0.05f
+        ) {
+            add(PhotoStageId.FACE_RESTORE)
+        }
+        add(PhotoStageId.HDR_COLOR)
+        add(PhotoStageId.SHARPEN_CAS)
+    }
+
     private fun labelFor(stage: PhotoStageId): String = when (stage) {
         PhotoStageId.PREPARE -> localizedContext.getString(R.string.native_stage_prepare)
         PhotoStageId.DENOISE -> localizedContext.getString(R.string.native_stage_denoise)
+        PhotoStageId.DIFFUSION -> localizedContext.getString(R.string.native_stage_diffusion)
         PhotoStageId.UPSCALE -> localizedContext.getString(R.string.native_stage_upscale)
+        PhotoStageId.FACE_RESTORE -> localizedContext.getString(R.string.native_stage_face_restore)
         PhotoStageId.HDR_COLOR -> localizedContext.getString(R.string.native_stage_hdr)
         PhotoStageId.SHARPEN_CAS -> localizedContext.getString(R.string.native_stage_cas)
     }

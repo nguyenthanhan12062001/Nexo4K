@@ -252,37 +252,57 @@ ErrorCode applyHdrPipeline(
         // Step 2: Edge-Aware Guided Filter Clarity (eliminates dark/bright silhouette halos)
         if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
         if (params.clarity > 0.02f) {
-            std::vector<float> lum(n), lum2(n), meanI(n), meanII(n), tmp(n), meanA(n), meanB(n), aBuf(n), bBuf(n);
+            std::vector<float> lum(n), tmp(n), meanI(n);
             parallelRowWaves(h, std::max(24, h / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
                 for (int32_t y = yStart; y < yEnd; ++y) {
                     const size_t row = static_cast<size_t>(y) * w;
                     for (int32_t x = 0; x < w; ++x) {
                         const size_t i = row + x;
-                        const float l = 0.2126f * img.r[i] + 0.7152f * img.g[i] + 0.0722f * img.b[i];
-                        lum[i] = l;
-                        lum2[i] = l * l;
+                        lum[i] = 0.2126f * img.r[i] + 0.7152f * img.g[i] + 0.0722f * img.b[i];
                     }
                 }
             });
             const int32_t radius = std::clamp(std::min(w, h) / 64, 3, 12);
             parallelBoxBlur(lum, tmp, meanI, w, h, radius);
-            parallelBoxBlur(lum2, tmp, meanII, w, h, radius);
 
+            std::vector<float> lum2(n);
+            parallelRowWaves(h, std::max(24, h / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
+                for (int32_t y = yStart; y < yEnd; ++y) {
+                    const size_t row = static_cast<size_t>(y) * w;
+                    for (int32_t x = 0; x < w; ++x) {
+                        const size_t i = row + x;
+                        lum2[i] = lum[i] * lum[i];
+                    }
+                }
+            });
+            std::vector<float> meanII(n);
+            parallelBoxBlur(lum2, tmp, meanII, w, h, radius);
+            std::vector<float>().swap(lum2);
+
+            // Reuse meanII as aBuf and meanI as bBuf in-place (peak 5 buffers instead of 9).
             constexpr float eps = 0.015f;
             parallelRowWaves(h, std::max(24, h / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
                 for (int32_t y = yStart; y < yEnd; ++y) {
                     const size_t row = static_cast<size_t>(y) * w;
                     for (int32_t x = 0; x < w; ++x) {
                         const size_t i = row + x;
-                        const float var = std::max(0.0f, meanII[i] - meanI[i] * meanI[i]);
+                        const float mI = meanI[i];
+                        const float mII = meanII[i];
+                        const float var = std::max(0.0f, mII - mI * mI);
                         const float a = var / (var + eps);
-                        aBuf[i] = a;
-                        bBuf[i] = meanI[i] - a * meanI[i];
+                        meanII[i] = a;
+                        meanI[i] = mI - a * mI;
                     }
                 }
             });
-            parallelBoxBlur(aBuf, tmp, meanA, w, h, radius);
-            parallelBoxBlur(bBuf, tmp, meanB, w, h, radius);
+            std::vector<float> meanA(n);
+            parallelBoxBlur(meanII, tmp, meanA, w, h, radius);
+            std::vector<float>().swap(meanII);
+
+            std::vector<float> meanB(n);
+            parallelBoxBlur(meanI, tmp, meanB, w, h, radius);
+            std::vector<float>().swap(meanI);
+            std::vector<float>().swap(tmp);
 
             const float gain = params.clarity * 0.68f;
             parallelRowWaves(h, std::max(24, h / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
@@ -326,15 +346,19 @@ ErrorCode applyHdrPipeline(
             const int32_t w3 = std::max(2, w2 / 2), h3 = std::max(2, h2 / 2);
             std::vector<float> l1, l2, l3;
             downsample2x(hl, w, h, l1, w1, h1);
+            std::vector<float>().swap(hl);
             downsample2x(l1, w1, h1, l2, w2, h2);
             downsample2x(l2, w2, h2, l3, w3, h3);
 
-            // Recombine pyramid from coarsest to finest for true optical glow falloff
+            // Recombine pyramid from coarsest to finest, freeing each level once consumed.
             upsampleAddBilinear(l3, w3, h3, l2, w2, h2, 0.70f);
+            std::vector<float>().swap(l3);
             upsampleAddBilinear(l2, w2, h2, l1, w1, h1, 0.55f);
+            std::vector<float>().swap(l2);
 
             std::vector<float> bloomFull(n, 0.0f);
             upsampleAddBilinear(l1, w1, h1, bloomFull, w, h, 1.0f);
+            std::vector<float>().swap(l1);
 
             const float bloomGain = params.bloom * 0.28f;
             parallelRowWaves(h, std::max(24, h / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {

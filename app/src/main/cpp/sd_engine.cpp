@@ -23,6 +23,8 @@ namespace {
 struct SdContextCache {
     sd_ctx_t* ctx = nullptr;
     std::string modelPath;
+    std::string controlNetPath;
+    std::string taesdPath;
     uint64_t inode = 0;
     int64_t mtimeSec = 0;
     int64_t fileSize = 0;
@@ -130,8 +132,8 @@ void resizeToRgbU8(const ImageBuffer& src, int32_t dstW, int32_t dstH, std::vect
     }
 }
 
-void unpackRgbU8ToLinear(const uint8_t* rgb, int32_t w, int32_t h, ImageBuffer& dst) {
-    dst.allocate(w, h);
+bool unpackRgbU8ToLinear(const uint8_t* rgb, int32_t w, int32_t h, ImageBuffer& dst) {
+    if (!dst.allocate(w, h)) return false;
     const size_t n = dst.pixelCount();
     for (size_t i = 0; i < n; ++i) {
         dst.r[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 0]);
@@ -139,6 +141,7 @@ void unpackRgbU8ToLinear(const uint8_t* rgb, int32_t w, int32_t h, ImageBuffer& 
         dst.b[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 2]);
         dst.a[i] = 255u;
     }
+    return true;
 }
 
 bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
@@ -152,8 +155,11 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     const int64_t mtimeSec = static_cast<int64_t>(st.st_mtim.tv_sec);
     const int64_t fsize = static_cast<int64_t>(st.st_size);
 
+    const std::string effectiveControlNet = req.preserveLayout ? req.controlNetPath : std::string();
     const bool hit = gSdCache.ctx != nullptr &&
                      gSdCache.modelPath == req.modelPath &&
+                     gSdCache.controlNetPath == effectiveControlNet &&
+                     gSdCache.taesdPath == req.taesdPath &&
                      gSdCache.inode == inode &&
                      gSdCache.mtimeSec == mtimeSec &&
                      gSdCache.fileSize == fsize &&
@@ -184,6 +190,13 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
     trySetBool(ctxOpt, "enable_mmap", true);
     trySetBool(ctxOpt, "diffusion_flash_attn", true);
+    if (!req.taesdPath.empty()) {
+        trySetString(ctxOpt, "taesd_path", req.taesdPath.c_str());
+    }
+    if (!effectiveControlNet.empty()) {
+        trySetString(ctxOpt, "control_net_path", effectiveControlNet.c_str());
+        trySetBool(ctxOpt, "keep_control_net_cpu", req.lowMemoryMode || !req.useGpu);
+    }
     if (req.lowMemoryMode || !req.useGpu) {
         trySetBool(ctxOpt, "offload_params_to_cpu", true);
         trySetBool(ctxOpt, "keep_clip_on_cpu", true);
@@ -194,8 +207,9 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
     trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "default");
 #endif
 
-    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d)",
-            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.lowMemoryMode ? 1 : 0);
+    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d, cn=%d, taesd=%d)",
+            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.lowMemoryMode ? 1 : 0,
+            effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
 
     sd_ctx_t* created = nullptr;
     const sd_status_t stCreate = sd_ctx_create(ctxOpt, &created);
@@ -210,6 +224,8 @@ bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
 
     gSdCache.ctx = created;
     gSdCache.modelPath = req.modelPath;
+    gSdCache.controlNetPath = effectiveControlNet;
+    gSdCache.taesdPath = req.taesdPath;
     gSdCache.inode = inode;
     gSdCache.mtimeSec = mtimeSec;
     gSdCache.fileSize = fsize;
@@ -301,6 +317,12 @@ ErrorCode runStableDiffusionImg2Img(
     trySetBool(imgOpt, "vae_tiling.enabled", true);
 
     const sd_status_t setInitStatus = sd_opt_set_tensor(imgOpt, "init_image", initTensor);
+    if (req.preserveLayout && !gSdCache.controlNetPath.empty()) {
+        trySetFloat(imgOpt, "control_strength", 0.78);
+        if (sd_opt_set_tensor(imgOpt, "control_image", initTensor) != SD_STATUS_OK) {
+            SD_LOGI("Optional control_image tensor key skipped");
+        }
+    }
     sd_tensor_free(initTensor);
     if (setInitStatus != SD_STATUS_OK) {
         sd_opt_free(imgOpt);
@@ -336,7 +358,11 @@ ErrorCode runStableDiffusionImg2Img(
         return ErrorCode::kInternalError;
     }
 
-    unpackRgbU8ToLinear(outPixels, sdW, sdH, dst);
+    if (!unpackRgbU8ToLinear(outPixels, sdW, sdH, dst)) {
+        sd_result_free(result);
+        if (outError) *outError = "Out of memory allocating SD output buffer";
+        return ErrorCode::kOutOfMemory;
+    }
     sd_result_free(result);
 
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;

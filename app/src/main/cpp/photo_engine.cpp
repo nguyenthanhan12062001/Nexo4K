@@ -179,6 +179,56 @@ void packLinearToRgba(
     });
 }
 
+void unpackRgbaF16ToLinear(
+    const uint8_t* srcBytes,
+    int32_t width,
+    int32_t height,
+    int32_t stride,
+    ImageBuffer& dst) {
+    parallelRowWaves(height, std::max(24, height / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
+        for (int32_t y = yStart; y < yEnd; ++y) {
+            const auto* row = reinterpret_cast<const uint16_t*>(srcBytes + static_cast<size_t>(y) * static_cast<size_t>(stride));
+            const size_t dstRow = static_cast<size_t>(y) * width;
+            for (int32_t x = 0; x < width; ++x) {
+                const uint16_t* px = row + x * 4;
+                const size_t i = dstRow + x;
+                dst.r[i] = srgbToLinear(clampf(halfToFloat(px[0]), 0.0f, 1.0f));
+                dst.g[i] = srgbToLinear(clampf(halfToFloat(px[1]), 0.0f, 1.0f));
+                dst.b[i] = srgbToLinear(clampf(halfToFloat(px[2]), 0.0f, 1.0f));
+                dst.a[i] = static_cast<uint8_t>(clampf(halfToFloat(px[3]) * 255.0f + 0.5f, 0.0f, 255.0f));
+            }
+        }
+    });
+}
+
+void packLinearToRgbaF16(
+    const ImageBuffer& src,
+    uint8_t* dstBytes,
+    int32_t width,
+    int32_t height,
+    int32_t stride) {
+    parallelRowWaves(height, std::max(24, height / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
+        for (int32_t y = yStart; y < yEnd; ++y) {
+            auto* row = reinterpret_cast<uint16_t*>(dstBytes + static_cast<size_t>(y) * static_cast<size_t>(stride));
+            const size_t srcRow = static_cast<size_t>(y) * width;
+            for (int32_t x = 0; x < width; ++x) {
+                uint16_t* px = row + x * 4;
+                const size_t i = srcRow + x;
+                // Store linear-to-sRGB FP16 (preserving highlights > 1.0 in headroom for Ultra HDR Gainmap & 16-bit PNG/TIFF).
+                const auto enc = [](float l) noexcept -> float {
+                    if (l <= 0.0f) return 0.0f;
+                    if (l > 1.0f) return std::min(l, 8.0f);
+                    return linearToSrgb(l);
+                };
+                px[0] = floatToHalf(enc(src.r[i]));
+                px[1] = floatToHalf(enc(src.g[i]));
+                px[2] = floatToHalf(enc(src.b[i]));
+                px[3] = floatToHalf(static_cast<float>(src.a[i]) * (1.0f / 255.0f));
+            }
+        }
+    });
+}
+
 }  // namespace
 
 ErrorCode runPhotoPipeline(
@@ -194,7 +244,9 @@ ErrorCode runPhotoPipeline(
     const std::string& modelsRootDir,
     std::string* outBackendUsed,
     const CancelCheck& isCancelled,
-    const ProgressCallback& onProgress) {
+    const ProgressCallback& onProgress,
+    bool srcIsF16,
+    bool dstIsF16) {
     if (!srcRgba || !dstRgba || srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0) {
         return ErrorCode::kInvalidBitmap;
     }
@@ -223,7 +275,11 @@ ErrorCode runPhotoPipeline(
         emit(StageId::kPrepare, 0, 0, 1, 0.02f);
         ImageBuffer input;
         if (!input.allocate(srcWidth, srcHeight)) return ErrorCode::kOutOfMemory;
-        unpackRgbaToLinear(srcRgba, srcWidth, srcHeight, srcStride, input);
+        if (srcIsF16) {
+            unpackRgbaF16ToLinear(srcRgba, srcWidth, srcHeight, srcStride, input);
+        } else {
+            unpackRgbaToLinear(srcRgba, srcWidth, srcHeight, srcStride, input);
+        }
         const ImageStats stats = analyzeImageStats(input);
         const EffectiveParams eff = resolveParams(params, stats);
         emit(StageId::kPrepare, 0, 1, 1, 0.08f);
@@ -239,8 +295,15 @@ ErrorCode runPhotoPipeline(
                 return ErrorCode::kModelMissing;
             }
 
+            const std::string controlNetPath = params.preserveLayoutControlNet
+                ? findSdControlNetTilePath(modelsRootDir, "dreamshaper_sd15")
+                : std::string();
+            const std::string taesdPath = findSdTaesdPath(modelsRootDir, "dreamshaper_sd15");
+
             SdImg2ImgRequest sdReq{
                 .modelPath = ckptPath,
+                .controlNetPath = controlNetPath,
+                .taesdPath = taesdPath,
                 .prompt = params.prompt,
                 .negativePrompt = params.negativePrompt,
                 .width = std::clamp(params.sdResolution, 384, 768),
@@ -272,6 +335,8 @@ ErrorCode runPhotoPipeline(
                 return ec;
             }
             backendUsed = getSdBackendLabel();
+            if (!controlNetPath.empty()) backendUsed += " + ControlNet";
+            if (!taesdPath.empty()) backendUsed += " + TAESD";
             input.clear();
         } else {
             // Stage 1: Decoupled Luma/Chroma Bilateral Denoise (LUT-accelerated)
@@ -348,8 +413,10 @@ ErrorCode runPhotoPipeline(
         // Optional Stage 2.5: Honest Portrait Skin-Safe Edge-Preserving Refinement
         if ((params.contentType == ContentType::kPortrait || params.contentType == ContentType::kAuto) &&
             eff.codeFormerWeight > 0.05f && !params.previewMode) {
+            emit(StageId::kFaceRestore, 2, 0, 1, 0.59f);
             ec = applyPortraitSkinSafeEnhancement(upscaled, eff.codeFormerWeight, isCancelled);
             if (ec != ErrorCode::kOk) return ec;
+            emit(StageId::kFaceRestore, 2, 1, 1, 0.60f);
         }
 
         // Stage 3: Studio HDR Post-Processing (IGN Deband -> Guided Filter Clarity -> Dual-Kawase Bloom -> AgX + OkLab)
@@ -378,7 +445,12 @@ ErrorCode runPhotoPipeline(
         upscaled.clear();
 
         if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
-        packLinearToRgba(finalImg, dstRgba, dstWidth, dstHeight, dstStride);
+        if (dstIsF16) {
+            packLinearToRgbaF16(finalImg, dstRgba, dstWidth, dstHeight, dstStride);
+            backendUsed += " · FP16";
+        } else {
+            packLinearToRgba(finalImg, dstRgba, dstWidth, dstHeight, dstStride);
+        }
         if (outBackendUsed) *outBackendUsed = backendUsed;
         emit(StageId::kSharpenCas, 4, 1, 1, 1.0f);
         return ErrorCode::kOk;

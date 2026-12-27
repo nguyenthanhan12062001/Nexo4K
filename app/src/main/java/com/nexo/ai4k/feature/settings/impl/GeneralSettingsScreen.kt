@@ -1,21 +1,24 @@
 package com.nexo.ai4k.feature.settings.impl
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DarkMode
@@ -28,9 +31,10 @@ import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.ViewComfy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.clip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -38,6 +42,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +77,7 @@ fun GeneralSettingsScreen(
     onTileSizeSelect: (Int) -> Unit,
     onShowTelemetryChange: (Boolean) -> Unit,
     onApplySnap778gProfile: () -> Unit = {},
+    onRunBenchmark: () -> Unit = {},
     onRestoreDefaults: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -191,10 +197,10 @@ fun GeneralSettingsScreen(
                 color = MaterialTheme.colorScheme.onBackground,
             )
 
-            // Real SoC hardware profile & Snapdragon 778G (SM7325) tuning card
+            // Real SoC hardware profile & adaptive tuning card
             val profile = uiState.socProfile
             if (profile != null) {
-                val isOptimized = settings.gpuBackend == GpuBackend.NCNN_VULKAN &&
+                val isOptimized = settings.gpuBackend == profile.recommendedBackend &&
                     settings.tileSize == profile.recommendedTileSize
                 val simdLabel = if (profile.hasNeon) "${profile.abiLabel} · NEON" else profile.abiLabel
                 val workerLabel = stringResource(
@@ -202,6 +208,19 @@ fun GeneralSettingsScreen(
                     profile.optimalWorkers,
                     profile.temperatureCelsius,
                 )
+                val thermalLabel = when {
+                    profile.thermalThrottled || profile.thermalStatusCode >= 2 ->
+                        stringResource(R.string.settings_soc_thermal_throttled)
+                    profile.thermalStatusCode == 1 || profile.temperatureCelsius >= 39 ->
+                        stringResource(R.string.settings_soc_thermal_warm)
+                    else ->
+                        stringResource(R.string.settings_soc_thermal_normal)
+                }
+                val ramAvailStr = String.format("%.1f", profile.availableRamGb)
+                val ramTotalStr = String.format("%.1f", profile.totalRamGb)
+                val vulkanState = if (profile.hasVulkanLoader) "OK" else "N/A"
+                val ncnnState = if (profile.hasNcnnRuntime) "OK" else "N/A"
+                val faceState = if (profile.hasFaceOnnxRuntime) "ONNX" else "Heuristic"
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -243,7 +262,7 @@ fun GeneralSettingsScreen(
                                 text = if (profile.isSnapdragon778G) {
                                     stringResource(R.string.settings_soc_badge_sm7325)
                                 } else {
-                                    simdLabel
+                                    "${profile.tierLabel} · $simdLabel"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = NexoTheme.extended.outlineActive,
@@ -260,6 +279,39 @@ fun GeneralSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Text(
+                        text = stringResource(
+                            R.string.settings_soc_ram_fmt,
+                            ramAvailStr,
+                            ramTotalStr,
+                            profile.tierLabel,
+                            thermalLabel,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.settings_soc_runtimes_fmt,
+                            vulkanState,
+                            ncnnState,
+                            profile.sdBackendLabel,
+                            faceState,
+                            profile.bigCoreCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (profile.lastBackendUsed.isNotBlank()) {
+                        Text(
+                            text = stringResource(
+                                R.string.settings_soc_last_backend_fmt,
+                                profile.lastBackendUsed,
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NexoTheme.extended.outlineActive,
+                        )
+                    }
                     Button(
                         onClick = {
                             onApplySnap778gProfile()
@@ -268,6 +320,7 @@ fun GeneralSettingsScreen(
                         enabled = !isOptimized,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("settings_apply_snap778g_button"),
                     ) {
                         Text(
@@ -277,6 +330,33 @@ fun GeneralSettingsScreen(
                                 stringResource(R.string.settings_snap778g_apply_cta, profile.recommendedTileSize)
                             },
                         )
+                    }
+                    OutlinedButton(
+                        onClick = onRunBenchmark,
+                        enabled = !uiState.isBenchmarking,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_benchmark_button"),
+                    ) {
+                        if (uiState.isBenchmarking) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = NexoTheme.extended.outlineActive,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(stringResource(R.string.settings_benchmark_running))
+                        } else if (profile.benchmarkMpPerSec > 0f) {
+                            Text(
+                                stringResource(
+                                    R.string.settings_benchmark_result_fmt,
+                                    String.format("%.1f", profile.benchmarkMpPerSec),
+                                ),
+                            )
+                        } else {
+                            Text(stringResource(R.string.settings_benchmark_cta))
+                        }
                     }
                 }
             }
@@ -326,6 +406,11 @@ fun GeneralSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    onBackendSelect(backend)
+                                    showBackendDialog = false
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -364,6 +449,11 @@ fun GeneralSettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable {
+                                    onTileSizeSelect(tile)
+                                    showTileDialog = false
+                                }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
