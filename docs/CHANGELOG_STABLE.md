@@ -18,7 +18,7 @@
 - Restored direct in-app HTTPS download for Stable Diffusion 1.5 (Q4_0 .gguf, 1.57 GB) from Hugging Face.
 
 
-## 1.0.1 (code 2) — STABLE [draft]
+## 1.0.1 (code 2) — STABLE [released]
 - **Ngày phát hành:** 2026-12-26 · **Tag:** `v1.0.1` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt
