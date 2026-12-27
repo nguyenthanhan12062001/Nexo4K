@@ -90,22 +90,58 @@ if(NOT stablediffusion_POPULATED)
     FetchContent_Populate(stablediffusion)
 endif()
 
-# Ensure Android Vulkan-Hpp dynamic dispatcher resolves device-level & Features2/Properties2 pointers cleanly
+# Ensure Android Vulkan-Hpp dynamic dispatcher resolves Vulkan 1.1 physical device calls
+# AND initializes device-level function pointers right after logical device creation.
+# Without VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device), Android ICDs (e.g. Adreno/Mali)
+# can leave device-level/extension pointers null -> SIGSEGV (pc=0x0) after "Initializing backend: Vulkan0".
 if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
     set(sd_vulkan_src "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
     file(READ "${sd_vulkan_src}" sd_vulkan_orig)
     set(sd_vulkan_patched "${sd_vulkan_orig}")
-    string(REPLACE
-        "    vkGetPhysicalDeviceFeatures2("
-        "    VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures2("
-        sd_vulkan_patched "${sd_vulkan_patched}")
-    string(REPLACE
-        "    vkGetPhysicalDeviceProperties2("
-        "    VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties2("
-        sd_vulkan_patched "${sd_vulkan_patched}")
+
+    # 1. Resolve direct Vulkan 1.1 calls through the instance dispatcher (safe on Android API 24/26+).
+    foreach(_vk_fn IN ITEMS
+        vkGetPhysicalDeviceFeatures2
+        vkGetPhysicalDeviceProperties2
+        vkGetPhysicalDeviceMemoryProperties2
+    )
+        string(REPLACE
+            "    ${_vk_fn}("
+            "    VULKAN_HPP_DEFAULT_DISPATCHER.${_vk_fn}("
+            sd_vulkan_patched "${sd_vulkan_patched}")
+        string(REPLACE
+            "\t${_vk_fn}("
+            "\tVULKAN_HPP_DEFAULT_DISPATCHER.${_vk_fn}("
+            sd_vulkan_patched "${sd_vulkan_patched}")
+    endforeach()
+
+    # 2. Bind VULKAN_HPP_DEFAULT_DISPATCHER to the created logical VkDevice
+    #    (aligned with upstream ggml-org/llama.cpp PR #28593 fix for null device-level pointers).
+    if(NOT sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\([ \t]*device->device[ \t]*\\)")
+        string(REGEX REPLACE
+            "([ \t]*)(device->device[ \t]*=[ \t]*device->physical_device\\.createDevice\\(device_create_info\\);)"
+            "\\1\\2\n\\1// Nexo4K Android Vulkan fix: populate device-level function pointers via vkGetDeviceProcAddr\n\\1VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);"
+            sd_vulkan_patched "${sd_vulkan_patched}")
+        if(sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\(device->device\\)")
+            message(STATUS "Nexo4K: Patched ggml-vulkan.cpp with VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device)")
+        elseif(NOT sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\([ \t]*ctx->device\\.lock\\(\\)->device[ \t]*\\)")
+            string(REGEX REPLACE
+                "([ \t]*)(ctx->device\\.lock\\(\\)->device[ \t]*=[ \t]*ctx->device\\.lock\\(\\)->physical_device\\.createDevice\\(device_create_info\\);)"
+                "\\1\\2\n\\1// Nexo4K Android Vulkan fix: populate device-level function pointers via vkGetDeviceProcAddr\n\\1VULKAN_HPP_DEFAULT_DISPATCHER.init(ctx->device.lock()->device);"
+                sd_vulkan_patched "${sd_vulkan_patched}")
+            if(sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\(ctx->device\\.lock\\(\\)->device\\)")
+                message(STATUS "Nexo4K: Patched ggml-vulkan.cpp with VULKAN_HPP_DEFAULT_DISPATCHER.init(ctx->device.lock()->device)")
+            else()
+                message(WARNING "Nexo4K: Could not locate createDevice(device_create_info) in ggml-vulkan.cpp for VULKAN_HPP_DEFAULT_DISPATCHER device init")
+            endif()
+        endif()
+    else()
+        message(STATUS "Nexo4K: ggml-vulkan.cpp already initializes VULKAN_HPP_DEFAULT_DISPATCHER with device->device")
+    endif()
+
     if(NOT sd_vulkan_orig STREQUAL sd_vulkan_patched)
         file(WRITE "${sd_vulkan_src}" "${sd_vulkan_patched}")
-        message(STATUS "Nexo4K: Patched ggml-vulkan.cpp for Android VULKAN_HPP_DEFAULT_DISPATCHER")
+        message(STATUS "Nexo4K: Wrote Android VULKAN_HPP_DEFAULT_DISPATCHER patches to ggml-vulkan.cpp")
     endif()
 endif()
 

@@ -7,8 +7,8 @@
   },
   "channels": {
     "stable": {
-      "latestVersionName": "1.1.0",
-      "latestVersionCode": 4,
+      "latestVersionName": "1.1.1",
+      "latestVersionCode": 5,
       "minSupportedVersionCode": 1,
       "status": "active",
       "updatePolicy": "optional"
@@ -98,7 +98,7 @@
       "versionCode": 4,
       "channel": "stable",
       "tag": "v1.1.0",
-      "status": "draft",
+      "status": "released",
       "commit": null,
       "releaseDate": "2026-12-27",
       "minSupportedVersionCode": 1,
@@ -113,6 +113,29 @@
           "Launched dedicated offline Create AI (Txt2Img → 4K Studio) screen powered by stable-diffusion.cpp with a 5th bottom navigation tab.",
           "Added auto-enhanced prompts, 5 style presets, 4 aspect ratios, Fast LCM-LoRA mode (4–8 steps), and High Quality mode (DPM++ 2M).",
           "Added external VAE (ft-mse-840000), Hi-Res Fix 1.5×, low-RAM context handoff before 2K/4K Real-ESRGAN + CodeFormer ONNX post-processing, and Room v4 creation history."
+        ]
+      }
+    },
+    {
+      "versionName": "1.1.1",
+      "versionCode": 5,
+      "channel": "stable",
+      "tag": "v1.1.1",
+      "status": "draft",
+      "commit": null,
+      "releaseDate": "2026-12-27",
+      "minSupportedVersionCode": 1,
+      "updateRequired": false,
+      "releaseNotes": {
+        "vi": [
+          "Khắc phục lỗi crash SIGSEGV (fault addr 0x0, pc = 0x0) sau log Initializing backend: Vulkan0 trên Adreno 642L bằng cách vá idempotent VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device) ngay sau createDevice trong CMakeLists.txt.",
+          "Bổ sung resolve qua instance dispatcher cho cả 3 hàm Vulkan 1.1 (vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2, vkGetPhysicalDeviceMemoryProperties2) và thêm nhánh fallback cho ctx->device.lock()->device.",
+          "Thêm tệp .env.example tối thiểu cho Secrets Gradle Plugin để tránh lỗi cấu hình dự án :app."
+        ],
+        "en": [
+          "Fixed native SIGSEGV crash (fault addr 0x0, pc = 0x0) after 'Initializing backend: Vulkan0' on Adreno 642L by idempotently patching VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device) immediately after createDevice in CMakeLists.txt.",
+          "Resolved all three direct Vulkan 1.1 queries (vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2, vkGetPhysicalDeviceMemoryProperties2) through the instance dispatcher and added a fallback patch for ctx->device.lock()->device.",
+          "Added minimal .env.example template required by the Secrets Gradle Plugin during :app configuration."
         ]
       }
     }

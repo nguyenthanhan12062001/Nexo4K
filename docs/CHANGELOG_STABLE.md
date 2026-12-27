@@ -2,7 +2,21 @@
 
 > Chỉ chứa các bản phát hành kênh **Stable**. Nguồn: `version.json` + Git tags.
 
-## 1.1.0 (code 4) — STABLE [draft]
+## 1.1.1 (code 5) — STABLE [draft]
+- **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.1` · **Commit:** `untagged` · **Min supported code:** 1
+
+### Tiếng Việt
+- Khắc phục lỗi crash SIGSEGV (fault addr 0x0, pc = 0x0) sau log Initializing backend: Vulkan0 trên Adreno 642L bằng cách vá idempotent VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device) ngay sau createDevice trong CMakeLists.txt.
+- Bổ sung resolve qua instance dispatcher cho cả 3 hàm Vulkan 1.1 (vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2, vkGetPhysicalDeviceMemoryProperties2) và thêm nhánh fallback cho ctx->device.lock()->device.
+- Thêm tệp .env.example tối thiểu cho Secrets Gradle Plugin để tránh lỗi cấu hình dự án :app.
+
+### English
+- Fixed native SIGSEGV crash (fault addr 0x0, pc = 0x0) after 'Initializing backend: Vulkan0' on Adreno 642L by idempotently patching VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device) immediately after createDevice in CMakeLists.txt.
+- Resolved all three direct Vulkan 1.1 queries (vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2, vkGetPhysicalDeviceMemoryProperties2) through the instance dispatcher and added a fallback patch for ctx->device.lock()->device.
+- Added minimal .env.example template required by the Secrets Gradle Plugin during :app configuration.
+
+
+## 1.1.0 (code 4) — STABLE [released]
 - **Ngày phát hành:** 2026-12-27 · **Tag:** `v1.1.0` · **Commit:** `untagged` · **Min supported code:** 1
 
 ### Tiếng Việt
