@@ -70,3 +70,5 @@ Currently a single Gradle module (`:app`) organized strictly as **feature-first 
 - Keep touch targets ≥ `48.dp` on all interactive controls; add `testTag` on primary controls.
 - Use `coil.compose.AsyncImage` with `LocalInspectionMode` preview placeholders for bundled raster drawables.
 - Gradle multi-module split (using `com.android.library` / `kotlin-jvm`) is deferred `(unconfirmed)` until AI weights integration.
+- When bumping `version.json` after a Git release tag (`vX.Y.Z`) has been published, always ensure the tagged release entry has `"status": "released"` (keep `"commit": null` if the exact tag SHA isn't available in the workspace, otherwise `:validateAppVersion` fails on stale `draft` status or mismatched SHA).
+- Keep `public/assets/aistudio/` in `.gitignore` so temporary chat/media attachments are never committed to the repository.

@@ -6,11 +6,15 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 
+#include "face_engine.hpp"
 #include "model_registry.hpp"
 #include "photo_filters.hpp"
 #include "photo_parallel.hpp"
+#include "sd_engine.hpp"
+#include "sr_engine.hpp"
 #include "video_engine.hpp"
 
 #define NEXO_TAG "Nexo4KNative"
@@ -22,6 +26,18 @@ std::atomic<bool> gCancelRequested{false};
 std::mutex gRequestMutex;
 int64_t gNextRequestId = 1;
 std::unordered_map<int64_t, std::shared_ptr<std::atomic<bool>>> gRequestFlags;
+
+std::mutex gLastBackendMutex;
+std::string gLastBackendUsed = "AgX + OkLab NEON";
+
+std::string jstringToStd(JNIEnv* env, jstring js) {
+    if (!js) return {};
+    const char* chars = env->GetStringUTFChars(js, nullptr);
+    if (!chars) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(js, chars);
+    return out;
+}
 
 std::shared_ptr<std::atomic<bool>> lookupRequestFlag(jlong handle) {
     if (handle <= 0) return nullptr;
@@ -81,12 +97,99 @@ nexo::EnhancementLevel toLevel(jint v) noexcept {
     }
 }
 
+jint executeProcessBitmap(
+    JNIEnv* env,
+    jlong requestHandle,
+    jobject srcBitmap,
+    jobject dstBitmap,
+    const nexo::PhotoParams& params,
+    const std::string& modelsRootDir,
+    jobject progressListener) {
+    if (requestHandle <= 0 && !params.previewMode) {
+        gCancelRequested.store(false, std::memory_order_relaxed);
+    }
+
+    BitmapLockGuard srcGuard;
+    nexo::ErrorCode ec = srcGuard.lock(env, srcBitmap);
+    if (ec != nexo::ErrorCode::kOk) {
+        LOGE("Failed to lock src bitmap: %d", static_cast<int>(ec));
+        return static_cast<jint>(ec);
+    }
+
+    BitmapLockGuard dstGuard;
+    ec = dstGuard.lock(env, dstBitmap);
+    if (ec != nexo::ErrorCode::kOk) {
+        LOGE("Failed to lock dst bitmap: %d", static_cast<int>(ec));
+        return static_cast<jint>(ec);
+    }
+
+    jmethodID onProgressMethod = nullptr;
+    if (progressListener != nullptr) {
+        jclass cls = env->GetObjectClass(progressListener);
+        if (cls != nullptr) {
+            onProgressMethod = env->GetMethodID(cls, "onProgress", "(IIIIIFI)V");
+            env->DeleteLocalRef(cls);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            onProgressMethod = nullptr;
+        }
+    }
+
+    auto reqFlag = lookupRequestFlag(requestHandle);
+    const bool previewMode = params.previewMode;
+    auto cancelCheck = [previewMode, reqFlag]() -> bool {
+        if (reqFlag) {
+            return reqFlag->load(std::memory_order_relaxed);
+        }
+        return (!previewMode) && gCancelRequested.load(std::memory_order_relaxed);
+    };
+
+    auto progressCb = [&](const nexo::ProgressEvent& ev) {
+        if (!progressListener || !onProgressMethod) return;
+        env->CallVoidMethod(
+            progressListener,
+            onProgressMethod,
+            static_cast<jint>(ev.stage),
+            static_cast<jint>(ev.stageIndex),
+            static_cast<jint>(ev.stageCount),
+            static_cast<jint>(ev.workDone),
+            static_cast<jint>(ev.workTotal),
+            static_cast<jfloat>(ev.overallProgress),
+            static_cast<jint>(ev.etaSeconds));
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+    };
+
+    std::string backendUsed;
+    ec = nexo::runPhotoPipeline(
+        static_cast<const uint8_t*>(srcGuard.pixels),
+        static_cast<int32_t>(srcGuard.info.width),
+        static_cast<int32_t>(srcGuard.info.height),
+        static_cast<int32_t>(srcGuard.info.stride),
+        static_cast<uint8_t*>(dstGuard.pixels),
+        static_cast<int32_t>(dstGuard.info.width),
+        static_cast<int32_t>(dstGuard.info.height),
+        static_cast<int32_t>(dstGuard.info.stride),
+        params,
+        modelsRootDir,
+        &backendUsed,
+        cancelCheck,
+        progressCb);
+
+    if (!backendUsed.empty()) {
+        std::lock_guard<std::mutex> lock(gLastBackendMutex);
+        gLastBackendUsed = backendUsed;
+    }
+
+    return static_cast<jint>(ec);
+}
+
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCreateRequest(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCreateRequest(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gRequestMutex);
     const int64_t id = gNextRequestId++;
     gRequestFlags.emplace(id, std::make_shared<std::atomic<bool>>(false));
@@ -94,10 +197,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCreateRequest(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancelRequest(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jlong handle) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancelRequest(JNIEnv*, jobject, jlong handle) {
     if (handle <= 0) {
         gCancelRequested.store(true, std::memory_order_relaxed);
         return;
@@ -108,10 +208,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancelRequest(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsRequestCancelled(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jlong handle) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsRequestCancelled(JNIEnv*, jobject, jlong handle) {
     if (handle <= 0) {
         return gCancelRequested.load(std::memory_order_relaxed) ? JNI_TRUE : JNI_FALSE;
     }
@@ -120,19 +217,14 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsRequestCancelled(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeDestroyRequest(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jlong handle) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeDestroyRequest(JNIEnv*, jobject, jlong handle) {
     if (handle <= 0) return;
     std::lock_guard<std::mutex> lock(gRequestMutex);
     gRequestFlags.erase(static_cast<int64_t>(handle));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancel(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancel(JNIEnv*, jobject) {
     gCancelRequested.store(true, std::memory_order_relaxed);
     std::lock_guard<std::mutex> lock(gRequestMutex);
     for (auto& [_, flag] : gRequestFlags) {
@@ -141,17 +233,17 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeCancel(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeSetWorkerLimit(
-    JNIEnv* /* env */,
-    jobject /* thiz */,
-    jint maxWorkers) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeSetWorkerLimit(JNIEnv*, jobject, jint maxWorkers) {
     nexo::setWorkerLimit(static_cast<int32_t>(maxWorkers));
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeGetBigCoreCount(JNIEnv*, jobject) {
+    return static_cast<jint>(nexo::getBigCoreCount());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasNeon(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasNeon(JNIEnv*, jobject) {
 #if defined(__ARM_NEON) || defined(__ARM_NEON__)
     return JNI_TRUE;
 #else
@@ -160,57 +252,63 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasNeon(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasVulkanLoader(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasVulkanLoader(JNIEnv*, jobject) {
     return nexo::probeVulkanLoader() ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasNcnnRuntime(JNIEnv*, jobject) {
+    return nexo::isNcnnRuntimeCompiled() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeHasFaceOnnxRuntime(JNIEnv*, jobject) {
+    return nexo::isFaceOnnxRuntimeCompiled() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeRunMicroBenchmark(JNIEnv*, jobject) {
+    return static_cast<jfloat>(nexo::runNativeMicroBenchmark());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeGetLastBackendUsed(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(gLastBackendMutex);
+    return env->NewStringUTF(gLastBackendUsed.c_str());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeGetSdBackendLabel(JNIEnv* env, jobject) {
+    return env->NewStringUTF(nexo::getSdBackendLabel());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativePrepareModelCache(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jstring modelsRootDir,
-    jstring packId,
-    jboolean useGpu) {
+    JNIEnv* env, jobject, jstring modelsRootDir, jstring packId, jboolean useGpu) {
     if (!modelsRootDir || !packId) return JNI_FALSE;
-    const char* rootChars = env->GetStringUTFChars(modelsRootDir, nullptr);
-    const char* packChars = env->GetStringUTFChars(packId, nullptr);
-    bool ok = false;
-    if (rootChars && packChars) {
-        ok = nexo::prepareCachedModel(rootChars, packChars, useGpu == JNI_TRUE);
-    }
-    if (rootChars) env->ReleaseStringUTFChars(modelsRootDir, rootChars);
-    if (packChars) env->ReleaseStringUTFChars(packId, packChars);
-    return ok ? JNI_TRUE : JNI_FALSE;
+    const std::string root = jstringToStd(env, modelsRootDir);
+    const std::string pack = jstringToStd(env, packId);
+    return nexo::prepareCachedModel(root, pack, useGpu == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeIsModelCached(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jstring packId) {
+    JNIEnv* env, jobject, jstring packId) {
     if (!packId) return JNI_FALSE;
-    const char* packChars = env->GetStringUTFChars(packId, nullptr);
-    bool cached = false;
-    if (packChars) {
-        cached = nexo::isModelCached(packChars);
-        env->ReleaseStringUTFChars(packId, packChars);
-    }
-    return cached ? JNI_TRUE : JNI_FALSE;
+    return nexo::isModelCached(jstringToStd(env, packId)) ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeReleaseModelCache(
-    JNIEnv* /* env */,
-    jobject /* thiz */) {
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeReleaseModelCache(JNIEnv*, jobject) {
+    nexo::releaseSdContext();
+    nexo::releaseSrCache();
     nexo::releaseModelCache();
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jlong requestHandle,
     jobject srcBitmap,
     jobject dstBitmap,
@@ -227,37 +325,6 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
     jboolean previewMode,
     jobject progressListener) {
     try {
-        if (requestHandle <= 0 && !previewMode) {
-            gCancelRequested.store(false, std::memory_order_relaxed);
-        }
-
-        BitmapLockGuard srcGuard;
-        nexo::ErrorCode ec = srcGuard.lock(env, srcBitmap);
-        if (ec != nexo::ErrorCode::kOk) {
-            LOGE("Failed to lock src bitmap: %d", static_cast<int>(ec));
-            return static_cast<jint>(ec);
-        }
-
-        BitmapLockGuard dstGuard;
-        ec = dstGuard.lock(env, dstBitmap);
-        if (ec != nexo::ErrorCode::kOk) {
-            LOGE("Failed to lock dst bitmap: %d", static_cast<int>(ec));
-            return static_cast<jint>(ec);
-        }
-
-        jmethodID onProgressMethod = nullptr;
-        if (progressListener != nullptr) {
-            jclass cls = env->GetObjectClass(progressListener);
-            if (cls != nullptr) {
-                onProgressMethod = env->GetMethodID(cls, "onProgress", "(IIIIIFI)V");
-                env->DeleteLocalRef(cls);
-            }
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-                onProgressMethod = nullptr;
-            }
-        }
-
         nexo::PhotoParams params{
             .contentType = toContentType(contentType),
             .level = toLevel(level),
@@ -271,71 +338,93 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmap(
             .tileSize = tileSize,
             .previewMode = (previewMode == JNI_TRUE),
         };
-
-        auto reqFlag = lookupRequestFlag(requestHandle);
-        auto cancelCheck = [previewMode, reqFlag]() -> bool {
-            if (reqFlag) {
-                return reqFlag->load(std::memory_order_relaxed);
-            }
-            return (!previewMode) && gCancelRequested.load(std::memory_order_relaxed);
-        };
-
-        auto progressCb = [&](const nexo::ProgressEvent& ev) {
-            if (!progressListener || !onProgressMethod) return;
-            env->CallVoidMethod(
-                progressListener,
-                onProgressMethod,
-                static_cast<jint>(ev.stage),
-                static_cast<jint>(ev.stageIndex),
-                static_cast<jint>(ev.stageCount),
-                static_cast<jint>(ev.workDone),
-                static_cast<jint>(ev.workTotal),
-                static_cast<jfloat>(ev.overallProgress),
-                static_cast<jint>(ev.etaSeconds));
-            if (env->ExceptionCheck()) {
-                env->ExceptionClear();
-            }
-        };
-
-        ec = nexo::runPhotoPipeline(
-            static_cast<const uint8_t*>(srcGuard.pixels),
-            static_cast<int32_t>(srcGuard.info.width),
-            static_cast<int32_t>(srcGuard.info.height),
-            static_cast<int32_t>(srcGuard.info.stride),
-            static_cast<uint8_t*>(dstGuard.pixels),
-            static_cast<int32_t>(dstGuard.info.width),
-            static_cast<int32_t>(dstGuard.info.height),
-            static_cast<int32_t>(dstGuard.info.stride),
-            params,
-            cancelCheck,
-            progressCb);
-
-        return static_cast<jint>(ec);
+        return executeProcessBitmap(env, requestHandle, srcBitmap, dstBitmap, params, "", progressListener);
     } catch (...) {
         LOGE("Unhandled native exception in nativeProcessBitmap");
         return static_cast<jint>(nexo::ErrorCode::kInternalError);
     }
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeProcessBitmapEx(
+    JNIEnv* env,
+    jobject,
+    jlong requestHandle,
+    jobject srcBitmap,
+    jobject dstBitmap,
+    jint contentType,
+    jint level,
+    jfloat sharpness,
+    jfloat denoise,
+    jfloat denoisingStrength,
+    jfloat codeFormerWeight,
+    jboolean preserveLayoutControlNet,
+    jfloat hdrStrength,
+    jfloat clarity,
+    jfloat bloom,
+    jfloat deband,
+    jfloat vibrance,
+    jint tileSize,
+    jboolean previewMode,
+    jboolean useGpu,
+    jint sdSteps,
+    jfloat sdCfgScale,
+    jlong sdSeed,
+    jint sdResolution,
+    jstring prompt,
+    jstring negativePrompt,
+    jstring modelsRootDir,
+    jobject progressListener) {
+    try {
+        nexo::PhotoParams params{
+            .contentType = toContentType(contentType),
+            .level = toLevel(level),
+            .sharpness = sharpness,
+            .denoise = denoise,
+            .denoisingStrength = denoisingStrength,
+            .codeFormerWeight = codeFormerWeight,
+            .preserveLayoutControlNet = (preserveLayoutControlNet == JNI_TRUE),
+            .hdrStrength = hdrStrength,
+            .clarity = clarity,
+            .bloom = bloom,
+            .deband = deband,
+            .vibrance = vibrance,
+            .tileSize = tileSize,
+            .previewMode = (previewMode == JNI_TRUE),
+            .useGpu = (useGpu == JNI_TRUE),
+            .sdSteps = sdSteps,
+            .sdCfgScale = sdCfgScale,
+            .sdSeed = static_cast<int64_t>(sdSeed),
+            .sdResolution = sdResolution,
+            .prompt = jstringToStd(env, prompt),
+            .negativePrompt = jstringToStd(env, negativePrompt),
+        };
+        return executeProcessBitmap(
+            env,
+            requestHandle,
+            srcBitmap,
+            dstBitmap,
+            params,
+            jstringToStd(env, modelsRootDir),
+            progressListener);
+    } catch (...) {
+        LOGE("Unhandled native exception in nativeProcessBitmapEx");
+        return static_cast<jint>(nexo::ErrorCode::kInternalError);
+    }
+}
+
 extern "C" JNIEXPORT jlongArray JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeInspectModelPack(
-    JNIEnv* env,
-    jobject /* thiz */,
-    jstring modelsRootDir,
-    jstring packId) {
+    JNIEnv* env, jobject, jstring modelsRootDir, jstring packId) {
     jlong out[3] = {0L, 0L, 0L};
     try {
         if (modelsRootDir && packId) {
-            const char* rootChars = env->GetStringUTFChars(modelsRootDir, nullptr);
-            const char* packChars = env->GetStringUTFChars(packId, nullptr);
-            if (rootChars && packChars) {
-                const nexo::ModelDirStats st = nexo::inspectModelPack(rootChars, packChars);
-                out[0] = static_cast<jlong>(st.fileCount);
-                out[1] = static_cast<jlong>(st.totalBytes);
-                out[2] = st.hasRequiredFiles ? 1L : 0L;
-            }
-            if (rootChars) env->ReleaseStringUTFChars(modelsRootDir, rootChars);
-            if (packChars) env->ReleaseStringUTFChars(packId, packChars);
+            const nexo::ModelDirStats st = nexo::inspectModelPack(
+                jstringToStd(env, modelsRootDir),
+                jstringToStd(env, packId));
+            out[0] = static_cast<jlong>(st.fileCount);
+            out[1] = static_cast<jlong>(st.totalBytes);
+            out[2] = st.hasRequiredFiles ? 1L : 0L;
         }
     } catch (...) {
         LOGE("Unhandled native exception in nativeInspectModelPack");
@@ -350,7 +439,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeInspectModelPack(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeEnhanceVideoFrame(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jobject srcBitmap,
     jobject dstBitmap,
     jboolean sharpenAndDeband,
@@ -398,7 +487,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeEnhanceVideoFrame(
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeInterpolateVideoFrame(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jobject prevBitmap,
     jobject currBitmap,
     jobject dstBitmap,
@@ -443,7 +532,7 @@ Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeInterpolateVideoFram
 extern "C" JNIEXPORT jint JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativeVideoBridge_nativeConvertBitmapToYuv420(
     JNIEnv* env,
-    jobject /* thiz */,
+    jobject,
     jobject srcBitmap,
     jbyteArray yuvOut,
     jboolean semiPlanar) {

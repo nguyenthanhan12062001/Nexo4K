@@ -4,10 +4,19 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
+
+#if defined(__linux__) || defined(__ANDROID__)
+#include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 namespace nexo {
 
@@ -16,6 +25,51 @@ namespace detail {
 inline std::atomic<int32_t>& workerLimitStorage() noexcept {
     static std::atomic<int32_t> limit{0};
     return limit;
+}
+
+/**
+ * Discovers online CPU core indices sorted descending by cpuinfo_max_freq so
+ * worker threads can be pinned to Prime + Gold cores first (e.g., Kryo 670 A78
+ * on Snapdragon 778G) before spilling to efficiency A55 cores.
+ */
+inline std::vector<int32_t> detectCoresSortedBySpeed() {
+    std::vector<std::pair<int64_t, int32_t>> freqCores;
+#if defined(__linux__) || defined(__ANDROID__)
+    const long online = ::sysconf(_SC_NPROCESSORS_ONLN);
+    const int32_t count = std::clamp(static_cast<int32_t>(online > 0 ? online : 4), 1, 16);
+    for (int32_t cpu = 0; cpu < count; ++cpu) {
+        int64_t maxFreq = 0;
+        std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpufreq/cpuinfo_max_freq");
+        if (f) f >> maxFreq;
+        freqCores.emplace_back(maxFreq, cpu);
+    }
+    std::sort(freqCores.begin(), freqCores.end(), [](const auto& a, const auto& b) {
+        if (a.first != b.first) return a.first > b.first;
+        return a.second > b.second;  // higher CPU IDs are typically big cores on ARM SoCs
+    });
+#endif
+    std::vector<int32_t> out;
+    out.reserve(freqCores.size());
+    for (const auto& p : freqCores) out.push_back(p.second);
+    return out;
+}
+
+inline void configureWorkerThreadAffinity(int32_t workerSlot) noexcept {
+#if defined(__ANDROID__) || defined(__linux__)
+    // Raise priority slightly for interactive processing without starving UI/binder threads.
+    ::setpriority(PRIO_PROCESS, 0, -2);
+    static const std::vector<int32_t> kSortedCores = detectCoresSortedBySpeed();
+    if (!kSortedCores.empty() && workerSlot >= 0) {
+        // Assign helper workers round-robin preferring fastest cores first.
+        const int32_t targetCpu = kSortedCores[static_cast<size_t>(workerSlot) % kSortedCores.size()];
+        cpu_set_t mask;
+        CPU_ZERO(&mask);
+        CPU_SET(targetCpu, &mask);
+        ::sched_setaffinity(0, sizeof(mask), &mask);
+    }
+#else
+    (void)workerSlot;
+#endif
 }
 
 /**
@@ -50,7 +104,6 @@ public:
             return;
         }
 
-        // Only one pipeline runs at a time on the calling thread; lock serializes safely if reused.
         std::unique_lock<std::mutex> apiLock(dispatchMutex_);
         {
             std::lock_guard<std::mutex> lk(mu_);
@@ -63,7 +116,6 @@ public:
         }
         cvStart_.notify_all();
 
-        // Calling thread participates in dynamic work-stealing immediately
         drainWork();
 
         std::unique_lock<std::mutex> lk(mu_);
@@ -78,7 +130,10 @@ private:
         const int32_t helpers = std::max(0, total - 1);
         workers_.reserve(static_cast<size_t>(helpers));
         for (int32_t id = 0; id < helpers; ++id) {
-            workers_.emplace_back([this, id]() { workerLoop(id); });
+            workers_.emplace_back([this, id]() {
+                configureWorkerThreadAffinity(id + 1);
+                workerLoop(id);
+            });
         }
     }
 
@@ -148,9 +203,6 @@ private:
 
 }  // namespace detail
 
-/**
- * Sets maximum worker threads (1..8). Pass 0 to saturate ALL online CPU cores (default max throughput).
- */
 inline void setWorkerLimit(int32_t limit) noexcept {
     const int32_t clamped = (limit <= 0) ? 0 : std::clamp(limit, 1, 8);
     detail::workerLimitStorage().store(clamped, std::memory_order_relaxed);
@@ -163,10 +215,27 @@ inline int32_t getWorkerLimit() noexcept {
     return std::clamp(static_cast<int32_t>(hw == 0 ? 4u : hw), 1, 8);
 }
 
-/**
- * Dynamic work-stealing parallel row loop over a persistent thread pool.
- * Progress and cancellation callbacks run safely on the calling thread.
- */
+inline int32_t getBigCoreCount() noexcept {
+#if defined(__linux__) || defined(__ANDROID__)
+    const auto cores = detail::detectCoresSortedBySpeed();
+    if (cores.size() <= 4) return std::max(1, static_cast<int32_t>(cores.size()));
+    int64_t maxFreq = 0;
+    std::ifstream f("/sys/devices/system/cpu/cpu" + std::to_string(cores.front()) + "/cpufreq/cpuinfo_max_freq");
+    if (f) f >> maxFreq;
+    if (maxFreq <= 0) return std::clamp(static_cast<int32_t>(cores.size() / 2), 2, 4);
+    int32_t big = 0;
+    for (int32_t cpu : cores) {
+        int64_t freq = 0;
+        std::ifstream cf("/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cpufreq/cpuinfo_max_freq");
+        if (cf) cf >> freq;
+        if (freq >= (maxFreq * 75) / 100) ++big;
+    }
+    return std::clamp(big, 1, static_cast<int32_t>(cores.size()));
+#else
+    return std::clamp(getWorkerLimit() / 2, 1, 4);
+#endif
+}
+
 template <typename ChunkFn>
 inline bool parallelRowWaves(
     int32_t totalRows,
@@ -191,7 +260,6 @@ inline bool parallelRowWaves(
         return true;
     }
 
-    // Batch dynamic work-stealing waves only when progress/cancellation hooks are requested
     const int32_t waveSize = std::max(workers * 2, 1);
     int32_t base = 0;
     while (base < numChunks) {

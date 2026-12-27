@@ -1,0 +1,367 @@
+#include "sd_engine.hpp"
+
+#include <android/log.h>
+#include <stable-diffusion.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <mutex>
+#include <sys/stat.h>
+#include <vector>
+
+#define SD_LOG_TAG "Nexo4KSD"
+#define SD_LOGI(...) __android_log_print(ANDROID_LOG_INFO, SD_LOG_TAG, __VA_ARGS__)
+#define SD_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, SD_LOG_TAG, __VA_ARGS__)
+
+namespace fs = std::filesystem;
+
+namespace nexo {
+namespace {
+
+struct SdContextCache {
+    sd_ctx_t* ctx = nullptr;
+    std::string modelPath;
+    uint64_t inode = 0;
+    int64_t mtimeSec = 0;
+    int64_t fileSize = 0;
+    bool useGpu = false;
+    bool lowMemoryMode = false;
+};
+
+struct ProgressBridgeState {
+    const std::function<void(int32_t, int32_t)>* callback = nullptr;
+    int32_t fallbackTotal = 16;
+};
+
+std::mutex gSdMutex;
+SdContextCache gSdCache;
+
+void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) {
+    if (!text) return;
+    const int prio = (level == SD_LOG_ERROR) ? ANDROID_LOG_ERROR
+                   : (level == SD_LOG_WARN) ? ANDROID_LOG_WARN
+                                            : ANDROID_LOG_INFO;
+    __android_log_print(prio, SD_LOG_TAG, "%s", text);
+}
+
+void sdProgressBridge(int step, int steps, float /* time */, void* data) {
+    auto* state = static_cast<ProgressBridgeState*>(data);
+    if (!state || !state->callback || !(*state->callback)) return;
+    const int32_t safeTotal = steps > 0 ? steps : state->fallbackTotal;
+    const int32_t safeStep = std::clamp(step, 0, safeTotal);
+    (*state->callback)(safeStep, safeTotal);
+}
+
+// Helper for optional option keys across stable-diffusion.cpp master snapshots.
+inline void trySetBool(sd_ctx_opt_t* opt, const char* key, bool value) noexcept {
+    if (sd_opt_set_bool(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional ctx bool key '%s' skipped", key);
+    }
+}
+
+inline void trySetBool(sd_img_gen_opt_t* opt, const char* key, bool value) noexcept {
+    if (sd_opt_set_bool(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional gen bool key '%s' skipped", key);
+    }
+}
+
+inline void trySetString(sd_ctx_opt_t* opt, const char* key, const char* value) noexcept {
+    if (sd_opt_set_string(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional ctx string key '%s' skipped", key);
+    }
+}
+
+inline void trySetString(sd_img_gen_opt_t* opt, const char* key, const char* value) noexcept {
+    if (sd_opt_set_string(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional gen string key '%s' skipped", key);
+    }
+}
+
+inline void trySetInt(sd_img_gen_opt_t* opt, const char* key, int64_t value) noexcept {
+    if (sd_opt_set_int(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional gen int key '%s' skipped", key);
+    }
+}
+
+inline void trySetFloat(sd_img_gen_opt_t* opt, const char* key, double value) noexcept {
+    if (sd_opt_set_float(opt, key, value) != SD_STATUS_OK) {
+        SD_LOGI("Optional gen float key '%s' skipped", key);
+    }
+}
+
+int32_t alignTo64(int32_t v, int32_t minV, int32_t maxV) noexcept {
+    const int32_t clamped = std::clamp(v, minV, maxV);
+    return std::max(minV, (clamped / 64) * 64);
+}
+
+void resizeToRgbU8(const ImageBuffer& src, int32_t dstW, int32_t dstH, std::vector<uint8_t>& outRgb) {
+    outRgb.resize(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 3u);
+    const float sx = static_cast<float>(src.width) / static_cast<float>(dstW);
+    const float sy = static_cast<float>(src.height) / static_cast<float>(dstH);
+
+    for (int32_t y = 0; y < dstH; ++y) {
+        const float fy = (static_cast<float>(y) + 0.5f) * sy - 0.5f;
+        const int32_t y0 = std::clamp(static_cast<int32_t>(std::floor(fy)), 0, src.height - 1);
+        const int32_t y1 = std::min(y0 + 1, src.height - 1);
+        const float wy = clampf(fy - static_cast<float>(y0), 0.0f, 1.0f);
+        const size_t r0 = static_cast<size_t>(y0) * src.width;
+        const size_t r1 = static_cast<size_t>(y1) * src.width;
+
+        for (int32_t x = 0; x < dstW; ++x) {
+            const float fx = (static_cast<float>(x) + 0.5f) * sx - 0.5f;
+            const int32_t x0 = std::clamp(static_cast<int32_t>(std::floor(fx)), 0, src.width - 1);
+            const int32_t x1 = std::min(x0 + 1, src.width - 1);
+            const float wx = clampf(fx - static_cast<float>(x0), 0.0f, 1.0f);
+
+            const float r = lerpf(lerpf(src.r[r0 + x0], src.r[r0 + x1], wx),
+                                  lerpf(src.r[r1 + x0], src.r[r1 + x1], wx), wy);
+            const float g = lerpf(lerpf(src.g[r0 + x0], src.g[r0 + x1], wx),
+                                  lerpf(src.g[r1 + x0], src.g[r1 + x1], wx), wy);
+            const float b = lerpf(lerpf(src.b[r0 + x0], src.b[r0 + x1], wx),
+                                  lerpf(src.b[r1 + x0], src.b[r1 + x1], wx), wy);
+
+            const size_t di = (static_cast<size_t>(y) * dstW + x) * 3u;
+            outRgb[di + 0] = color_lut::linearToSrgbByte(r);
+            outRgb[di + 1] = color_lut::linearToSrgbByte(g);
+            outRgb[di + 2] = color_lut::linearToSrgbByte(b);
+        }
+    }
+}
+
+void unpackRgbU8ToLinear(const uint8_t* rgb, int32_t w, int32_t h, ImageBuffer& dst) {
+    dst.allocate(w, h);
+    const size_t n = dst.pixelCount();
+    for (size_t i = 0; i < n; ++i) {
+        dst.r[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 0]);
+        dst.g[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 1]);
+        dst.b[i] = color_lut::srgbByteToLinear(rgb[i * 3u + 2]);
+        dst.a[i] = 255u;
+    }
+}
+
+bool ensureContextLocked(const SdImg2ImgRequest& req, std::string* outError) {
+    struct stat st{};
+    if (::stat(req.modelPath.c_str(), &st) != 0 || st.st_size < 1024L * 1024L) {
+        if (outError) *outError = "SD 1.5 checkpoint file is missing or incomplete";
+        return false;
+    }
+
+    const uint64_t inode = static_cast<uint64_t>(st.st_ino);
+    const int64_t mtimeSec = static_cast<int64_t>(st.st_mtim.tv_sec);
+    const int64_t fsize = static_cast<int64_t>(st.st_size);
+
+    const bool hit = gSdCache.ctx != nullptr &&
+                     gSdCache.modelPath == req.modelPath &&
+                     gSdCache.inode == inode &&
+                     gSdCache.mtimeSec == mtimeSec &&
+                     gSdCache.fileSize == fsize &&
+                     gSdCache.useGpu == req.useGpu &&
+                     gSdCache.lowMemoryMode == req.lowMemoryMode;
+    if (hit) return true;
+
+    if (gSdCache.ctx != nullptr) {
+        sd_ctx_free(gSdCache.ctx);
+        gSdCache = SdContextCache{};
+    }
+
+    sd_set_log_callback(sdLogBridge, nullptr);
+
+    sd_ctx_opt_t* ctxOpt = sd_ctx_opt_create();
+    if (!ctxOpt) {
+        if (outError) *outError = "Failed to allocate sd_ctx_opt_t";
+        return false;
+    }
+
+    if (sd_opt_set_string(ctxOpt, "model_path", req.modelPath.c_str()) != SD_STATUS_OK ||
+        sd_opt_set_int(ctxOpt, "n_threads", std::clamp(req.threads, 1, 8)) != SD_STATUS_OK) {
+        sd_opt_free(ctxOpt);
+        if (outError) *outError = sd_get_last_error() ? sd_get_last_error() : "Failed to set SD context options";
+        return false;
+    }
+
+    // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
+    trySetBool(ctxOpt, "enable_mmap", true);
+    trySetBool(ctxOpt, "diffusion_flash_attn", true);
+    if (req.lowMemoryMode || !req.useGpu) {
+        trySetBool(ctxOpt, "offload_params_to_cpu", true);
+        trySetBool(ctxOpt, "keep_clip_on_cpu", true);
+        trySetBool(ctxOpt, "keep_vae_on_cpu", true);
+    }
+
+#ifdef NEXO_SD_VULKAN
+    trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "default");
+#endif
+
+    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d)",
+            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.lowMemoryMode ? 1 : 0);
+
+    sd_ctx_t* created = nullptr;
+    const sd_status_t stCreate = sd_ctx_create(ctxOpt, &created);
+    sd_opt_free(ctxOpt);
+
+    if (stCreate != SD_STATUS_OK || !created) {
+        const char* err = sd_get_last_error();
+        SD_LOGE("sd_ctx_create failed: %s", err ? err : "unknown error");
+        if (outError) *outError = err ? err : "stable-diffusion.cpp failed to load checkpoint";
+        return false;
+    }
+
+    gSdCache.ctx = created;
+    gSdCache.modelPath = req.modelPath;
+    gSdCache.inode = inode;
+    gSdCache.mtimeSec = mtimeSec;
+    gSdCache.fileSize = fsize;
+    gSdCache.useGpu = req.useGpu;
+    gSdCache.lowMemoryMode = req.lowMemoryMode;
+    return true;
+}
+
+}  // namespace
+
+ErrorCode runStableDiffusionImg2Img(
+    const ImageBuffer& src,
+    ImageBuffer& dst,
+    const SdImg2ImgRequest& req,
+    std::string* outError,
+    const CancelCheck& isCancelled,
+    const std::function<void(int32_t step, int32_t totalSteps)>& onStepProgress) {
+    if (req.modelPath.empty()) {
+        if (outError) *outError = "No SD 1.5 checkpoint installed";
+        return ErrorCode::kModelMissing;
+    }
+    std::error_code ec;
+    if (!fs::is_regular_file(req.modelPath, ec)) {
+        if (outError) *outError = "SD 1.5 checkpoint not found on disk";
+        return ErrorCode::kModelMissing;
+    }
+    if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
+
+    std::lock_guard<std::mutex> lock(gSdMutex);
+    if (!ensureContextLocked(req, outError)) {
+        return ErrorCode::kInternalError;
+    }
+    if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
+
+    // Fit working dimensions preserving aspect ratio on 64px grid (max 512–768px for SD 1.5 stability).
+    const int32_t maxEdge = alignTo64(req.width, 384, req.lowMemoryMode ? 512 : 768);
+    const float srcAspect = static_cast<float>(src.width) / static_cast<float>(std::max(1, src.height));
+    int32_t sdW = maxEdge;
+    int32_t sdH = maxEdge;
+    if (srcAspect >= 1.0f) {
+        sdH = alignTo64(static_cast<int32_t>(std::round(maxEdge / srcAspect)), 384, maxEdge);
+    } else {
+        sdW = alignTo64(static_cast<int32_t>(std::round(maxEdge * srcAspect)), 384, maxEdge);
+    }
+
+    std::vector<uint8_t> initRgb;
+    resizeToRgbU8(src, sdW, sdH, initRgb);
+
+    int64_t shape[3] = {3, sdW, sdH};
+    sd_tensor_t* initTensor = sd_tensor_create(
+        SD_TENSOR_U8, 3, shape, initRgb.data(), initRgb.size());
+    if (!initTensor) {
+        if (outError) *outError = "Failed to allocate init_image tensor";
+        return ErrorCode::kOutOfMemory;
+    }
+
+    sd_img_gen_opt_t* imgOpt = sd_img_gen_opt_create();
+    if (!imgOpt) {
+        sd_tensor_free(initTensor);
+        if (outError) *outError = "Failed to allocate sd_img_gen_opt_t";
+        return ErrorCode::kOutOfMemory;
+    }
+
+    const std::string effectivePrompt = req.prompt.empty()
+        ? "ultra detailed photograph, natural lighting, sharp focus, crisp texture, balanced colors, 4k"
+        : req.prompt;
+    const std::string effectiveNeg = req.negativePrompt.empty()
+        ? "blurry, lowres, jpeg artifacts, distorted, deformed, oversaturated, cartoon, watermark"
+        : req.negativePrompt;
+
+    const float strength = clampf(req.strength, 0.08f, req.preserveLayout ? 0.58f : 0.88f);
+    const int32_t steps = std::clamp(req.steps, 6, 40);
+    const float cfg = clampf(req.cfgScale, 1.5f, 14.0f);
+    const int64_t seed = req.seed >= 0
+        ? req.seed
+        : static_cast<int64_t>(std::chrono::steady_clock::now().time_since_epoch().count() & 0x7FFFFFFFLL);
+
+    sd_opt_set_string(imgOpt, "prompt", effectivePrompt.c_str());
+    trySetString(imgOpt, "negative_prompt", effectiveNeg.c_str());
+    trySetInt(imgOpt, "width", sdW);
+    trySetInt(imgOpt, "height", sdH);
+    trySetInt(imgOpt, "seed", seed);
+    trySetInt(imgOpt, "clip_skip", 1);
+    trySetInt(imgOpt, "sample.steps", steps);
+    trySetFloat(imgOpt, "sample.guidance.txt_cfg", static_cast<double>(cfg));
+    trySetFloat(imgOpt, "strength", static_cast<double>(strength));
+    trySetString(imgOpt, "sample.method", "euler_a");
+    trySetString(imgOpt, "sample.scheduler", "karras");
+    trySetBool(imgOpt, "vae_tiling.enabled", true);
+
+    const sd_status_t setInitStatus = sd_opt_set_tensor(imgOpt, "init_image", initTensor);
+    sd_tensor_free(initTensor);
+    if (setInitStatus != SD_STATUS_OK) {
+        sd_opt_free(imgOpt);
+        const char* err = sd_get_last_error();
+        if (outError) *outError = err ? err : "Failed to bind init_image tensor for Img2Img";
+        return ErrorCode::kInternalError;
+    }
+
+    ProgressBridgeState progressState{
+        .callback = onStepProgress ? &onStepProgress : nullptr,
+        .fallbackTotal = steps,
+    };
+    sd_set_progress_callback(sdProgressBridge, &progressState);
+
+    sd_result_t* result = nullptr;
+    const sd_status_t genStatus = sd_generate_image(gSdCache.ctx, imgOpt, &result);
+    sd_set_progress_callback(nullptr, nullptr);
+    sd_opt_free(imgOpt);
+
+    if (genStatus != SD_STATUS_OK || !result || sd_result_get_image_count(result) == 0) {
+        const char* err = sd_get_last_error();
+        SD_LOGE("sd_generate_image failed: %s", err ? err : "no output image");
+        if (result) sd_result_free(result);
+        if (outError) *outError = err ? err : "Stable Diffusion Img2Img returned no image";
+        return ErrorCode::kInternalError;
+    }
+
+    const sd_tensor_t* outTensor = sd_result_get_image(result, 0);
+    const uint8_t* outPixels = outTensor ? static_cast<const uint8_t*>(sd_tensor_data(outTensor)) : nullptr;
+    if (!outPixels) {
+        sd_result_free(result);
+        if (outError) *outError = "SD output tensor buffer is null";
+        return ErrorCode::kInternalError;
+    }
+
+    unpackRgbU8ToLinear(outPixels, sdW, sdH, dst);
+    sd_result_free(result);
+
+    if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
+    return ErrorCode::kOk;
+}
+
+bool isSdContextWarm() noexcept {
+    std::lock_guard<std::mutex> lock(gSdMutex);
+    return gSdCache.ctx != nullptr;
+}
+
+const char* getSdBackendLabel() noexcept {
+#ifdef NEXO_SD_VULKAN
+    return "SD 1.5 Vulkan";
+#else
+    return "SD 1.5 CPU NEON";
+#endif
+}
+
+void releaseSdContext() noexcept {
+    std::lock_guard<std::mutex> lock(gSdMutex);
+    if (gSdCache.ctx != nullptr) {
+        sd_ctx_free(gSdCache.ctx);
+        gSdCache = SdContextCache{};
+    }
+}
+
+}  // namespace nexo

@@ -1,13 +1,11 @@
 #pragma once
 
-#include <cmath>
-#include <vector>
+#include <functional>
+#include <string>
 
 #include "photo_types.hpp"
 
 namespace nexo {
-
-// Note: photo_types.hpp uses std::vector and std::pow, so ensure includes precede it in consumers.
 
 ErrorCode upscaleCatmullRom(
     const ImageBuffer& src,
@@ -49,7 +47,15 @@ ErrorCode runPhotoPipeline(
     int32_t dstHeight,
     int32_t dstStride,
     const PhotoParams& params,
+    const std::string& modelsRootDir,
+    std::string* outBackendUsed,
     const CancelCheck& isCancelled,
     const ProgressCallback& onProgress);
+
+/**
+ * Lightweight native CPU/LUT/NEON throughput benchmark for adaptive device profiling.
+ * Returns approximate megapixels processed per second.
+ */
+float runNativeMicroBenchmark() noexcept;
 
 }  // namespace nexo

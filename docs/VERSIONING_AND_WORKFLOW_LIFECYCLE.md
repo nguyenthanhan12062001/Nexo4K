@@ -51,7 +51,7 @@ Mọi Action bên ngoài đều được **ghim bằng commit SHA 40 ký tự đ
   python3 scripts/ci/release_tools.py bump --channel stable --kind patch --note-vi "..." --note-en "..." --apply
   ```
 1. Tăng `versionCode` đơn điệu (chưa từng dùng), cập nhật `versionName` (`X.Y.Z`), `tag` (`vX.Y.Z`), `status: "draft"`, `releaseNotes.vi/en`, và con trỏ `channels.stable` trong `version.json`.
-2. Nếu phiên bản trước đã phát hành, đổi trạng thái bản cũ thành `status: "released"` và ghi đúng `commit` của tag đó.
+2. Mọi phiên bản cũ đã có Git tag (`vX.Y.Z`) trên repo **bắt buộc** phải chuyển `status: "released"` (lệnh `release_tools.py bump --apply` sẽ tự động đồng bộ khi chạy trong Git repo; nếu sửa trong môi trường không có `.git` thì giữ `commit: null` nếu chưa biết chính xác SHA tag để tránh lệch SHA).
 3. Chạy kiểm tra cục bộ:
    ```bash
    ./gradlew :validateAppVersion :generateChangelog -PreleaseChannel=stable -PverifyGitVersionHistory=true

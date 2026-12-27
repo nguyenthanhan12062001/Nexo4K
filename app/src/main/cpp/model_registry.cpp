@@ -45,13 +45,6 @@ bool looksLikeHtmlError(const char* buf, size_t n) {
            lower.find("<?xml") != std::string::npos;
 }
 
-/**
- * Validates model file headers/magic safely before accepting a downloaded or SAF-imported shard:
- *  - Rejects empty files and HTML/XML error pages masquerading as weights.
- *  - .param: verifies NCNN magic header ("7767517") and at least 2 tokens.
- *  - .safetensors: checks 8-byte header length <= 64 MiB and <= fileSize - 8 (no overflow/truncation).
- *  - .bin/.mnn/.onnx/.mtok: requires sane non-zero payload (>= 16 bytes) and non-HTML header.
- */
 bool validateModelFileIntegrity(const fs::path& filePath, const std::string& lowerName, uint64_t fileSize) {
     std::ifstream in(filePath, std::ios::binary);
     if (!in) return false;
@@ -64,9 +57,13 @@ bool validateModelFileIntegrity(const fs::path& filePath, const std::string& low
     }
 
     if (endsWith(lowerName, ".param")) {
-        // NCNN .param files start with magic integer 7767517
         std::string prefix(head, readCount);
         return prefix.find("7767517") != std::string::npos;
+    }
+
+    if (endsWith(lowerName, ".gguf")) {
+        // GGUF magic header bytes: "GGUF"
+        return fileSize >= 24ULL && readCount >= 4 && std::memcmp(head, "GGUF", 4) == 0;
     }
 
     if (endsWith(lowerName, ".safetensors")) {
@@ -111,7 +108,7 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
 
     std::unordered_set<std::string> lowerNames;
     bool hasModelBinary = false;
-    bool hasSdCheckpointOrOnnx = false;
+    bool hasSdCheckpoint = false;
     bool primaryCaptured = false;
 
     for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
@@ -125,13 +122,12 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
             continue;
         }
         if (stats.totalBytes > std::numeric_limits<int64_t>::max() - static_cast<int64_t>(sz)) {
-            // Overflow guard across huge malformed files
             stats.hasRequiredFiles = false;
             return stats;
         }
 
         const bool isModelArtifact = hasAnyExt(
-            name, {".mnn", ".bin", ".param", ".onnx", ".mtok", ".safetensors", ".ckpt"});
+            name, {".mnn", ".bin", ".param", ".onnx", ".mtok", ".safetensors", ".ckpt", ".gguf"});
         if (isModelArtifact && !validateModelFileIntegrity(entry.path(), name, sz)) {
             continue;
         }
@@ -141,8 +137,8 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
         lowerNames.insert(name);
         if (isModelArtifact) {
             hasModelBinary = true;
-            if (hasAnyExt(name, {".safetensors", ".ckpt", ".onnx"})) {
-                hasSdCheckpointOrOnnx = true;
+            if (hasAnyExt(name, {".gguf", ".safetensors", ".ckpt"})) {
+                hasSdCheckpoint = true;
             }
             struct stat st{};
             if (::stat(entry.path().c_str(), &st) == 0) {
@@ -166,21 +162,107 @@ ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::stri
     }
 
     if (packId == "dreamshaper_sd15") {
-        const bool hasText = lowerNames.count("text_encoder.mnn") > 0;
-        const bool hasUnet = lowerNames.count("unet.mnn") > 0;
-        const bool hasVae = lowerNames.count("vae_decoder.mnn") > 0;
-        stats.hasRequiredFiles = (hasText && hasUnet && hasVae) || hasSdCheckpointOrOnnx;
+        // stable-diffusion.cpp natively loads .gguf / .safetensors / .ckpt single-file checkpoints.
+        stats.hasRequiredFiles = hasSdCheckpoint;
     } else if (packId == "core_sr") {
         const bool hasX4Param = lowerNames.count("realesrgan-x4plus.param") > 0 &&
                                 lowerNames.count("realesrgan-x4plus.bin") > 0;
         const bool hasAnimeV3 = lowerNames.count("realesr-animevideov3-x4.param") > 0 &&
                                 lowerNames.count("realesr-animevideov3-x4.bin") > 0;
-        stats.hasRequiredFiles = hasX4Param || hasAnimeV3 || hasModelBinary;
+        stats.hasRequiredFiles = hasX4Param || hasAnimeV3;
     } else {
         stats.hasRequiredFiles = hasModelBinary;
     }
 
     return stats;
+}
+
+std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::string& packId) {
+    if (modelsRootDir.empty() || packId.empty()) return {};
+    std::error_code ec;
+    const fs::path packDir = fs::path(modelsRootDir) / packId;
+    if (!fs::exists(packDir, ec) || !fs::is_directory(packDir, ec)) return {};
+
+    // Prefer quantized .gguf first (lowest RAM on mobile), then .safetensors, then .ckpt.
+    std::string bestGguf;
+    std::string bestSafetensors;
+    std::string bestCkpt;
+
+    for (const auto& entry : fs::recursive_directory_iterator(packDir, ec)) {
+        if (ec || !entry.is_regular_file(ec)) continue;
+        const std::string lower = toLower(entry.path().filename().string());
+        const uint64_t sz = entry.file_size(ec);
+        if (ec || sz < 1024ULL * 1024ULL) continue;  // Skip tiny metadata/corrupt files
+        if (!validateModelFileIntegrity(entry.path(), lower, sz)) continue;
+
+        if (endsWith(lower, ".gguf") && bestGguf.empty()) {
+            bestGguf = entry.path().string();
+        } else if (endsWith(lower, ".safetensors") && bestSafetensors.empty()) {
+            bestSafetensors = entry.path().string();
+        } else if (endsWith(lower, ".ckpt") && bestCkpt.empty()) {
+            bestCkpt = entry.path().string();
+        }
+    }
+
+    if (!bestGguf.empty()) return bestGguf;
+    if (!bestSafetensors.empty()) return bestSafetensors;
+    return bestCkpt;
+}
+
+SrModelPaths findSrModelPaths(const std::string& modelsRootDir, bool preferAnime) {
+    SrModelPaths out;
+    if (modelsRootDir.empty()) return out;
+    std::error_code ec;
+    const fs::path packDir = fs::path(modelsRootDir) / "core_sr";
+    if (!fs::exists(packDir, ec) || !fs::is_directory(packDir, ec)) return out;
+
+    const fs::path animeParam = packDir / "realesr-animevideov3-x4.param";
+    const fs::path animeBin = packDir / "realesr-animevideov3-x4.bin";
+    const fs::path photoParam = packDir / "realesrgan-x4plus.param";
+    const fs::path photoBin = packDir / "realesrgan-x4plus.bin";
+
+    auto validPair = [](const fs::path& p, const fs::path& b) -> bool {
+        std::error_code e1, e2;
+        if (!fs::is_regular_file(p, e1) || !fs::is_regular_file(b, e2)) return false;
+        const uint64_t ps = fs::file_size(p, e1);
+        const uint64_t bs = fs::file_size(b, e2);
+        return !e1 && !e2 &&
+               validateModelFileIntegrity(p, toLower(p.filename().string()), ps) &&
+               validateModelFileIntegrity(b, toLower(b.filename().string()), bs);
+    };
+
+    if (preferAnime && validPair(animeParam, animeBin)) {
+        out.paramPath = animeParam.string();
+        out.binPath = animeBin.string();
+        out.scale = 4;
+        out.isAnime = true;
+        return out;
+    }
+    if (validPair(photoParam, photoBin)) {
+        out.paramPath = photoParam.string();
+        out.binPath = photoBin.string();
+        out.scale = 4;
+        out.isAnime = false;
+        return out;
+    }
+    if (validPair(animeParam, animeBin)) {
+        out.paramPath = animeParam.string();
+        out.binPath = animeBin.string();
+        out.scale = 4;
+        out.isAnime = true;
+    }
+    return out;
+}
+
+bool hasCodeFormerOnnxWeights(const std::string& modelsRootDir) {
+    if (modelsRootDir.empty()) return false;
+    std::error_code ec;
+    const fs::path dir = fs::path(modelsRootDir) / "face_codeformer";
+    if (!fs::exists(dir, ec) || !fs::is_directory(dir, ec)) return false;
+    const fs::path cf = dir / "codeformer.onnx";
+    const fs::path yn = dir / "face_detection_yunet_2023mar.onnx";
+    return fs::is_regular_file(cf, ec) && fs::file_size(cf, ec) > 1024u * 1024u &&
+           fs::is_regular_file(yn, ec) && fs::file_size(yn, ec) > 16u * 1024u;
 }
 
 bool prepareCachedModel(const std::string& modelsRootDir, const std::string& packId, bool useGpu) {

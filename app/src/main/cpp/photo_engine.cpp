@@ -1,4 +1,9 @@
+#include "face_engine.hpp"
+#include "model_registry.hpp"
 #include "photo_filters.hpp"
+#include "photo_parallel.hpp"
+#include "sd_engine.hpp"
+#include "sr_engine.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -49,6 +54,7 @@ EffectiveParams resolveParams(const PhotoParams& p, const ImageStats& stats) noe
     EffectiveParams eff{
         .sharpness = clampf(p.sharpness, 0.0f, 1.0f),
         .denoise = clampf(p.denoise, 0.0f, 1.0f),
+        .codeFormerWeight = clampf(p.codeFormerWeight, 0.0f, 1.0f),
         .hdrStrength = clampf(p.hdrStrength, 0.0f, 1.0f),
         .clarity = clampf(p.clarity, 0.0f, 1.0f),
         .bloom = clampf(p.bloom, 0.0f, 1.0f),
@@ -57,7 +63,6 @@ EffectiveParams resolveParams(const PhotoParams& p, const ImageStats& stats) noe
         .tileSize = std::clamp(p.tileSize, 128, 1024),
     };
 
-    // Scale preset curves by EnhancementLevel
     switch (p.level) {
         case EnhancementLevel::kNatural:
             eff.sharpness *= 0.55f;
@@ -68,28 +73,32 @@ EffectiveParams resolveParams(const PhotoParams& p, const ImageStats& stats) noe
             eff.vibrance *= 0.55f;
             break;
         case EnhancementLevel::kEnhanced:
-            // Baseline balanced preset
             break;
         case EnhancementLevel::kRecreate:
-            eff.sharpness = clampf(eff.sharpness * 1.15f + 0.08f, 0.0f, 1.0f);
-            eff.hdrStrength = clampf(eff.hdrStrength * 1.25f + 0.10f, 0.0f, 1.0f);
-            eff.clarity = clampf(eff.clarity * 1.25f + 0.10f, 0.0f, 1.0f);
-            eff.bloom = clampf(eff.bloom * 1.35f + 0.08f, 0.0f, 1.0f);
-            eff.vibrance = clampf(eff.vibrance + 0.10f, -0.5f, 0.6f);
+            // Light finishing touch after SD 1.5 Img2Img (avoid over-cooking neural output).
+            if (!p.previewMode) {
+                eff.sharpness = clampf(eff.sharpness * 0.65f, 0.0f, 0.85f);
+                eff.hdrStrength = clampf(eff.hdrStrength * 0.55f, 0.0f, 0.70f);
+                eff.clarity = clampf(eff.clarity * 0.45f, 0.0f, 0.65f);
+                eff.bloom = clampf(eff.bloom * 0.45f, 0.0f, 0.55f);
+            } else {
+                eff.sharpness = clampf(eff.sharpness * 1.10f + 0.06f, 0.0f, 1.0f);
+                eff.hdrStrength = clampf(eff.hdrStrength * 1.15f + 0.06f, 0.0f, 1.0f);
+                eff.clarity = clampf(eff.clarity * 1.15f + 0.06f, 0.0f, 1.0f);
+                eff.vibrance = clampf(eff.vibrance + 0.06f, -0.5f, 0.6f);
+            }
             break;
     }
 
-    // Refine delicately per ContentType
     switch (p.contentType) {
         case ContentType::kPortrait:
-            // Skin-friendly sharpening & moderate vibrance
             eff.sharpness *= 0.78f;
-            eff.vibrance *= 0.80f;
+            eff.vibrance *= 0.82f;
             eff.clarity *= 0.80f;
             break;
         case ContentType::kAnime:
             eff.deband = clampf(eff.deband + 0.20f, 0.0f, 1.0f);
-            eff.sharpness = clampf(eff.sharpness + 0.12f, 0.0f, 1.0f);
+            eff.sharpness = clampf(eff.sharpness + 0.10f, 0.0f, 1.0f);
             break;
         case ContentType::kLandscape:
             eff.clarity = clampf(eff.clarity + 0.10f, 0.0f, 1.0f);
@@ -97,7 +106,6 @@ EffectiveParams resolveParams(const PhotoParams& p, const ImageStats& stats) noe
             eff.vibrance = clampf(eff.vibrance + 0.06f, -0.5f, 0.6f);
             break;
         case ContentType::kAuto:
-            // Adapt gently from measured pixel statistics
             if (stats.avgLum < 0.26f) {
                 eff.hdrStrength = clampf(eff.hdrStrength + 0.14f, 0.0f, 1.0f);
                 eff.denoise = clampf(eff.denoise + 0.12f, 0.0f, 1.0f);
@@ -133,18 +141,20 @@ void unpackRgbaToLinear(
     int32_t height,
     int32_t stride,
     ImageBuffer& dst) {
-    for (int32_t y = 0; y < height; ++y) {
-        const uint8_t* row = srcRgba + static_cast<size_t>(y) * static_cast<size_t>(stride);
-        const size_t dstRow = static_cast<size_t>(y) * width;
-        for (int32_t x = 0; x < width; ++x) {
-            const uint8_t* px = row + x * 4;
-            const size_t i = dstRow + x;
-            dst.r[i] = srgbToLinear(static_cast<float>(px[0]) / 255.0f);
-            dst.g[i] = srgbToLinear(static_cast<float>(px[1]) / 255.0f);
-            dst.b[i] = srgbToLinear(static_cast<float>(px[2]) / 255.0f);
-            dst.a[i] = px[3];
+    parallelRowWaves(height, std::max(24, height / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
+        for (int32_t y = yStart; y < yEnd; ++y) {
+            const uint8_t* row = srcRgba + static_cast<size_t>(y) * static_cast<size_t>(stride);
+            const size_t dstRow = static_cast<size_t>(y) * width;
+            for (int32_t x = 0; x < width; ++x) {
+                const uint8_t* px = row + x * 4;
+                const size_t i = dstRow + x;
+                dst.r[i] = color_lut::srgbByteToLinear(px[0]);
+                dst.g[i] = color_lut::srgbByteToLinear(px[1]);
+                dst.b[i] = color_lut::srgbByteToLinear(px[2]);
+                dst.a[i] = px[3];
+            }
         }
-    }
+    });
 }
 
 void packLinearToRgba(
@@ -153,18 +163,20 @@ void packLinearToRgba(
     int32_t width,
     int32_t height,
     int32_t stride) {
-    for (int32_t y = 0; y < height; ++y) {
-        uint8_t* row = dstRgba + static_cast<size_t>(y) * static_cast<size_t>(stride);
-        const size_t srcRow = static_cast<size_t>(y) * width;
-        for (int32_t x = 0; x < width; ++x) {
-            uint8_t* px = row + x * 4;
-            const size_t i = srcRow + x;
-            px[0] = static_cast<uint8_t>(clampf(linearToSrgb(src.r[i]) * 255.0f + 0.5f, 0.0f, 255.0f));
-            px[1] = static_cast<uint8_t>(clampf(linearToSrgb(src.g[i]) * 255.0f + 0.5f, 0.0f, 255.0f));
-            px[2] = static_cast<uint8_t>(clampf(linearToSrgb(src.b[i]) * 255.0f + 0.5f, 0.0f, 255.0f));
-            px[3] = src.a[i];
+    parallelRowWaves(height, std::max(24, height / 12), nullptr, nullptr, 0, 1, [&](int32_t yStart, int32_t yEnd) {
+        for (int32_t y = yStart; y < yEnd; ++y) {
+            uint8_t* row = dstRgba + static_cast<size_t>(y) * static_cast<size_t>(stride);
+            const size_t srcRow = static_cast<size_t>(y) * width;
+            for (int32_t x = 0; x < width; ++x) {
+                uint8_t* px = row + x * 4;
+                const size_t i = srcRow + x;
+                px[0] = color_lut::linearToSrgbByte(src.r[i]);
+                px[1] = color_lut::linearToSrgbByte(src.g[i]);
+                px[2] = color_lut::linearToSrgbByte(src.b[i]);
+                px[3] = src.a[i];
+            }
         }
-    }
+    });
 }
 
 }  // namespace
@@ -179,6 +191,8 @@ ErrorCode runPhotoPipeline(
     int32_t dstHeight,
     int32_t dstStride,
     const PhotoParams& params,
+    const std::string& modelsRootDir,
+    std::string* outBackendUsed,
     const CancelCheck& isCancelled,
     const ProgressCallback& onProgress) {
     if (!srcRgba || !dstRgba || srcWidth <= 0 || srcHeight <= 0 || dstWidth <= 0 || dstHeight <= 0) {
@@ -187,6 +201,7 @@ ErrorCode runPhotoPipeline(
 
     const auto startTime = std::chrono::steady_clock::now();
     constexpr int32_t kStageCount = 5;
+    std::string backendUsed = "AgX + OkLab NEON";
 
     auto emit = [&](StageId stage, int32_t idx, int32_t done, int32_t total, float overall) {
         if (!onProgress) return;
@@ -203,7 +218,7 @@ ErrorCode runPhotoPipeline(
     };
 
     try {
-        // Stage 0: Prepare, unpack sRGB -> Linear float, and analyze stats for AUTO mode
+        // Stage 0: Prepare, parallel LUT unpack sRGB -> Linear float, analyze image statistics
         if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
         emit(StageId::kPrepare, 0, 0, 1, 0.02f);
         ImageBuffer input;
@@ -213,39 +228,131 @@ ErrorCode runPhotoPipeline(
         const EffectiveParams eff = resolveParams(params, stats);
         emit(StageId::kPrepare, 0, 1, 1, 0.08f);
 
-        // Stage 1: Bilateral Denoise (run on source res for speed & clean upscaling)
-        ImageBuffer denoised;
-        const float denoiseAmt = params.previewMode ? eff.denoise * 0.65f : eff.denoise;
-        ErrorCode ec = applyBilateralDenoise(
-            input,
-            denoised,
-            denoiseAmt,
-            eff.tileSize,
-            isCancelled,
-            [&](int32_t done, int32_t total) {
-                const float frac = total > 0 ? static_cast<float>(done) / total : 1.0f;
-                emit(StageId::kDenoise, 1, done, total, 0.08f + frac * 0.27f);
-            });
-        if (ec != ErrorCode::kOk) return ec;
-        input = ImageBuffer{};  // free early to reduce peak RAM
+        ImageBuffer working;
+        ErrorCode ec = ErrorCode::kOk;
 
-        // Stage 2: Catmull-Rom Bicubic Upscale
+        // Stage 1: Real Stable Diffusion 1.5 Img2Img for RECREATE export (ZERO fake fallback!)
+        if (params.level == EnhancementLevel::kRecreate && !params.previewMode) {
+            const std::string ckptPath = findSdCheckpointPath(modelsRootDir, "dreamshaper_sd15");
+            if (ckptPath.empty()) {
+                if (outBackendUsed) *outBackendUsed = "SD 1.5 Missing";
+                return ErrorCode::kModelMissing;
+            }
+
+            SdImg2ImgRequest sdReq{
+                .modelPath = ckptPath,
+                .prompt = params.prompt,
+                .negativePrompt = params.negativePrompt,
+                .width = std::clamp(params.sdResolution, 384, 768),
+                .height = std::clamp(params.sdResolution, 384, 768),
+                .steps = std::clamp(params.sdSteps, 6, 40),
+                .cfgScale = clampf(params.sdCfgScale, 1.5f, 14.0f),
+                .strength = clampf(params.denoisingStrength, 0.08f, 0.88f),
+                .seed = params.sdSeed,
+                .threads = getBigCoreCount(),
+                .useGpu = params.useGpu && probeVulkanLoader(),
+                .preserveLayout = params.preserveLayoutControlNet,
+                .lowMemoryMode = (params.tileSize <= 384),
+            };
+
+            std::string sdErr;
+            emit(StageId::kDiffusion, 1, 0, sdReq.steps, 0.10f);
+            ec = runStableDiffusionImg2Img(
+                input,
+                working,
+                sdReq,
+                &sdErr,
+                isCancelled,
+                [&](int32_t step, int32_t totalSteps) {
+                    const float frac = totalSteps > 0 ? static_cast<float>(step) / totalSteps : 1.0f;
+                    emit(StageId::kDiffusion, 1, step, totalSteps, 0.10f + frac * 0.42f);
+                });
+            if (ec != ErrorCode::kOk) {
+                if (outBackendUsed && !sdErr.empty()) *outBackendUsed = sdErr;
+                return ec;
+            }
+            backendUsed = getSdBackendLabel();
+            input.clear();
+        } else {
+            // Stage 1: Decoupled Luma/Chroma Bilateral Denoise (LUT-accelerated)
+            const float denoiseAmt = params.previewMode ? eff.denoise * 0.65f : eff.denoise;
+            ec = applyBilateralDenoise(
+                input,
+                working,
+                denoiseAmt,
+                eff.tileSize,
+                isCancelled,
+                [&](int32_t done, int32_t total) {
+                    const float frac = total > 0 ? static_cast<float>(done) / total : 1.0f;
+                    emit(StageId::kDenoise, 1, done, total, 0.08f + frac * 0.24f);
+                });
+            if (ec != ErrorCode::kOk) return ec;
+            input.clear();
+        }
+
+        // Stage 2: Super-Resolution (real NCNN Vulkan Real-ESRGAN when installed & upscaling, else NEON Catmull-Rom)
         ImageBuffer upscaled;
-        ec = upscaleCatmullRom(
-            denoised,
-            upscaled,
-            dstWidth,
-            dstHeight,
-            eff.tileSize,
-            isCancelled,
-            [&](int32_t done, int32_t total) {
-                const float frac = total > 0 ? static_cast<float>(done) / total : 1.0f;
-                emit(StageId::kUpscale, 2, done, total, 0.35f + frac * 0.25f);
-            });
-        if (ec != ErrorCode::kOk) return ec;
-        denoised = ImageBuffer{};  // free early
+        const bool isUpscaling = (dstWidth > working.width || dstHeight > working.height);
+        bool usedNcnn = false;
+        if (!params.previewMode && isUpscaling && isNcnnRuntimeCompiled()) {
+            const SrModelPaths srModel = findSrModelPaths(modelsRootDir, params.contentType == ContentType::kAnime);
+            if (!srModel.paramPath.empty() && !srModel.binPath.empty()) {
+                ImageBuffer srOut;
+                const ErrorCode srEc = runNcnnSuperResolution(
+                    working,
+                    srOut,
+                    srModel,
+                    eff.tileSize,
+                    params.useGpu && probeVulkanLoader(),
+                    isCancelled,
+                    [&](int32_t done, int32_t total) {
+                        const float frac = total > 0 ? static_cast<float>(done) / total : 1.0f;
+                        emit(StageId::kUpscale, 2, done, total, 0.34f + frac * 0.26f);
+                    });
+                if (srEc == ErrorCode::kCancelled) return ErrorCode::kCancelled;
+                if (srEc == ErrorCode::kOk) {
+                    usedNcnn = true;
+                    backendUsed = (params.level == EnhancementLevel::kRecreate)
+                        ? (std::string(getSdBackendLabel()) + " + NCNN SR")
+                        : (srModel.isAnime ? "NCNN AnimeV3 Vulkan" : "NCNN Real-ESRGAN Vulkan");
+                    working.clear();
+                    ec = upscaleCatmullRom(
+                        srOut,
+                        upscaled,
+                        dstWidth,
+                        dstHeight,
+                        eff.tileSize,
+                        isCancelled,
+                        nullptr);
+                    if (ec != ErrorCode::kOk) return ec;
+                }
+            }
+        }
 
-        // Stage 3: HDR Post-Processing (Deband -> Clarity -> Bloom -> ACES -> Vibrance)
+        if (!usedNcnn) {
+            ec = upscaleCatmullRom(
+                working,
+                upscaled,
+                dstWidth,
+                dstHeight,
+                eff.tileSize,
+                isCancelled,
+                [&](int32_t done, int32_t total) {
+                    const float frac = total > 0 ? static_cast<float>(done) / total : 1.0f;
+                    emit(StageId::kUpscale, 2, done, total, 0.34f + frac * 0.26f);
+                });
+            if (ec != ErrorCode::kOk) return ec;
+            working.clear();
+        }
+
+        // Optional Stage 2.5: Honest Portrait Skin-Safe Edge-Preserving Refinement
+        if ((params.contentType == ContentType::kPortrait || params.contentType == ContentType::kAuto) &&
+            eff.codeFormerWeight > 0.05f && !params.previewMode) {
+            ec = applyPortraitSkinSafeEnhancement(upscaled, eff.codeFormerWeight, isCancelled);
+            if (ec != ErrorCode::kOk) return ec;
+        }
+
+        // Stage 3: Studio HDR Post-Processing (IGN Deband -> Guided Filter Clarity -> Dual-Kawase Bloom -> AgX + OkLab)
         ec = applyHdrPipeline(
             upscaled,
             eff,
@@ -268,16 +375,53 @@ ErrorCode runPhotoPipeline(
                 emit(StageId::kSharpenCas, 4, done, total, 0.82f + frac * 0.16f);
             });
         if (ec != ErrorCode::kOk) return ec;
-        upscaled = ImageBuffer{};
+        upscaled.clear();
 
         if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
         packLinearToRgba(finalImg, dstRgba, dstWidth, dstHeight, dstStride);
+        if (outBackendUsed) *outBackendUsed = backendUsed;
         emit(StageId::kSharpenCas, 4, 1, 1, 1.0f);
         return ErrorCode::kOk;
     } catch (const std::bad_alloc&) {
         return ErrorCode::kOutOfMemory;
     } catch (...) {
         return ErrorCode::kInternalError;
+    }
+}
+
+float runNativeMicroBenchmark() noexcept {
+    try {
+        constexpr int32_t kW = 512;
+        constexpr int32_t kH = 512;
+        ImageBuffer buf;
+        if (!buf.allocate(kW, kH)) return 0.0f;
+        const size_t n = buf.pixelCount();
+        for (size_t i = 0; i < n; ++i) {
+            const float v = static_cast<float>(i & 255u) / 255.0f;
+            buf.r[i] = color_lut::srgbByteToLinear(static_cast<uint8_t>(i & 255u));
+            buf.g[i] = v * 0.8f;
+            buf.b[i] = v * 0.6f;
+        }
+        EffectiveParams eff{
+            .sharpness = 0.5f,
+            .denoise = 0.0f,
+            .codeFormerWeight = 0.0f,
+            .hdrStrength = 0.5f,
+            .clarity = 0.4f,
+            .bloom = 0.2f,
+            .deband = 0.3f,
+            .vibrance = 0.2f,
+            .tileSize = 512,
+        };
+        const auto t0 = std::chrono::steady_clock::now();
+        applyHdrPipeline(buf, eff, nullptr, nullptr);
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+        if (ms <= 0.1) return 100.0f;
+        const double mp = static_cast<double>(n) / 1e6;
+        return static_cast<float>(mp / (ms / 1000.0));
+    } catch (...) {
+        return 0.0f;
     }
 }
 

@@ -14,32 +14,34 @@ struct ModelDirStats {
     int64_t fingerprintMtimeNsec = 0;
 };
 
-/**
- * Inspects a model pack directory on disk using C++20 std::filesystem + POSIX stat().
- * Hardens binary inspection against 0-byte files, HTML 404 payloads, safetensors
- * header overflow/truncation, and int64 size overflow.
- */
+struct SrModelPaths {
+    std::string paramPath;
+    std::string binPath;
+    int32_t scale = 4;
+    bool isAnime = false;
+};
+
 ModelDirStats inspectModelPack(const std::string& modelsRootDir, const std::string& packId);
-
-/**
- * Updates or hits the thread-safe stat()-keyed native model descriptor cache.
- * Automatically invalidates and re-inspects if inode, totalBytes, mtime, or useGpu changed.
- */
 bool prepareCachedModel(const std::string& modelsRootDir, const std::string& packId, bool useGpu);
-
-/**
- * Returns true if the given packId currently has a warm validated cache entry.
- */
 bool isModelCached(const std::string& packId);
-
-/**
- * Clears the native model cache (e.g. when freeing RAM before 4K video export or clearing GPU cache).
- */
 void releaseModelCache();
+bool probeVulkanLoader() noexcept;
 
 /**
- * Probes at runtime whether Android's system Vulkan driver (libvulkan.so) loads cleanly.
+ * Returns the full path to a validated Stable Diffusion 1.5 checkpoint (.gguf, .safetensors, .ckpt)
+ * inside `<modelsRootDir>/<packId>/`, or empty string if none is installed.
  */
-bool probeVulkanLoader() noexcept;
+std::string findSdCheckpointPath(const std::string& modelsRootDir, const std::string& packId);
+
+/**
+ * Returns NCNN Real-ESRGAN (.param + .bin) model paths inside `<modelsRootDir>/core_sr/`,
+ * preferring anime model when preferAnime is true.
+ */
+SrModelPaths findSrModelPaths(const std::string& modelsRootDir, bool preferAnime);
+
+/**
+ * Returns true if both CodeFormer and YuNet ONNX weights exist and pass basic integrity checks.
+ */
+bool hasCodeFormerOnnxWeights(const std::string& modelsRootDir);
 
 }  // namespace nexo

@@ -1,9 +1,150 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(nexo4k_native LANGUAGES CXX)
+project(nexo4k_native LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(FetchContent)
+
+# Configure ggml & stable-diffusion.cpp for Android static linking into libnexo4k_native.so
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_SHARED_GGML_LIB OFF CACHE BOOL "" FORCE)
+set(SD_BUILD_PCH OFF CACHE BOOL "" FORCE)
+
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_ALL_VARIANTS OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+set(GGML_AVX OFF CACHE BOOL "" FORCE)
+set(GGML_AVX2 OFF CACHE BOOL "" FORCE)
+set(GGML_FMA OFF CACHE BOOL "" FORCE)
+set(GGML_F16C OFF CACHE BOOL "" FORCE)
+
+# Locate Android NDK bundled glslc host shader compiler across host OS folders
+file(GLOB _NEXO_NDK_GLSLC_DIRS "${ANDROID_NDK}/shader-tools/*")
+find_program(HOST_GLSLC glslc
+    HINTS ${_NEXO_NDK_GLSLC_DIRS}
+    NO_CMAKE_FIND_ROOT_PATH
+)
+
+# Enable Vulkan SPIR-V shader compilation automatically on GitHub Actions CI
+# or when explicitly requested via -DNEXO_ENABLE_SD_VULKAN=ON.
+if(DEFINED ENV{GITHUB_ACTIONS})
+    set(_NEXO_DEFAULT_GPU_BUILDS ON)
+else()
+    set(_NEXO_DEFAULT_GPU_BUILDS OFF)
+endif()
+option(NEXO_ENABLE_SD_VULKAN "Build ggml-vulkan SPIR-V shaders for GPU SD 1.5 acceleration" ${_NEXO_DEFAULT_GPU_BUILDS})
+option(NEXO_ENABLE_NCNN "Fetch & link prebuilt Tencent/ncnn Android Vulkan FP16 for Real-ESRGAN" ${_NEXO_DEFAULT_GPU_BUILDS})
+
+set(NEXO_HAVE_SD_VULKAN OFF)
+if(NEXO_ENABLE_SD_VULKAN AND ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64"))
+    find_library(ANDROID_VULKAN_LIBRARY vulkan)
+    if(ANDROID_VULKAN_LIBRARY AND HOST_GLSLC)
+        FetchContent_Declare(vulkan_headers
+            URL https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/v1.4.363
+            URL_HASH SHA256=cbaf687d3c59b9666fe080e7f8396b6b4f4d344a768ee6b337c59852f4526b68
+        )
+        FetchContent_Declare(spirv_headers
+            URL https://codeload.github.com/KhronosGroup/SPIRV-Headers/tar.gz/vulkan-sdk-1.4.341.0
+            URL_HASH SHA256=cab0a654c4917e16367483296b44cdb1d614e3120c721beafcd37e3a8580486c
+        )
+        FetchContent_MakeAvailable(vulkan_headers spirv_headers)
+        set(Vulkan_INCLUDE_DIR "${vulkan_headers_SOURCE_DIR}/include" CACHE PATH "" FORCE)
+        set(Vulkan_LIBRARY "${ANDROID_VULKAN_LIBRARY}" CACHE FILEPATH "" FORCE)
+        set(Vulkan_GLSLC_EXECUTABLE "${HOST_GLSLC}" CACHE FILEPATH "" FORCE)
+        file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/spirv-config")
+        file(WRITE "${CMAKE_BINARY_DIR}/spirv-config/SPIRV-HeadersConfig.cmake" "set(SPIRV-Headers_FOUND TRUE)\n")
+        set(SPIRV-Headers_DIR "${CMAKE_BINARY_DIR}/spirv-config")
+        include_directories("${spirv_headers_SOURCE_DIR}/include")
+        set(GGML_VULKAN ON CACHE BOOL "" FORCE)
+        set(SD_VULKAN ON CACHE BOOL "" FORCE)
+        set(NEXO_HAVE_SD_VULKAN ON)
+        message(STATUS "Nexo4K: SD_VULKAN enabled (glslc=${HOST_GLSLC})")
+    else()
+        set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+        set(SD_VULKAN OFF CACHE BOOL "" FORCE)
+        message(STATUS "Nexo4K: glslc or libvulkan not found, building SD CPU NEON backend")
+    endif()
+else()
+    set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+    set(SD_VULKAN OFF CACHE BOOL "" FORCE)
+endif()
+
+FetchContent_Declare(
+    stablediffusion
+    GIT_REPOSITORY https://github.com/leejet/stable-diffusion.cpp.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES "ggml"
+)
+FetchContent_MakeAvailable(stablediffusion)
+
+# Ensure Android Vulkan-Hpp dynamic dispatcher resolves device-level & Features2/Properties2 pointers cleanly
+if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    set(sd_vulkan_src "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-vulkan/ggml-vulkan.cpp")
+    file(READ "${sd_vulkan_src}" sd_vulkan_orig)
+    set(sd_vulkan_patched "${sd_vulkan_orig}")
+    string(REPLACE
+        "    vkGetPhysicalDeviceFeatures2("
+        "    VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceFeatures2("
+        sd_vulkan_patched "${sd_vulkan_patched}")
+    string(REPLACE
+        "    vkGetPhysicalDeviceProperties2("
+        "    VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties2("
+        sd_vulkan_patched "${sd_vulkan_patched}")
+    if(NOT sd_vulkan_orig STREQUAL sd_vulkan_patched)
+        file(WRITE "${sd_vulkan_src}" "${sd_vulkan_patched}")
+        message(STATUS "Nexo4K: Patched ggml-vulkan.cpp for Android VULKAN_HPP_DEFAULT_DISPATCHER")
+    endif()
+endif()
+
+# Optional prebuilt Tencent/ncnn Android Vulkan FP16 for Real-ESRGAN super-resolution
+set(NEXO_HAVE_NCNN OFF)
+if(NEXO_ENABLE_NCNN AND ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64"))
+    FetchContent_Declare(
+        ncnn_android_vulkan
+        URL https://github.com/Tencent/ncnn/releases/download/20250916/ncnn-20250916-android-vulkan.zip
+    )
+    FetchContent_GetProperties(ncnn_android_vulkan)
+    if(NOT ncnn_android_vulkan_POPULATED)
+        FetchContent_Populate(ncnn_android_vulkan)
+    endif()
+    set(_NEXO_NCNN_CMAKE_DIR "${ncnn_android_vulkan_SOURCE_DIR}/${ANDROID_ABI}/lib/cmake/ncnn")
+    if(EXISTS "${_NEXO_NCNN_CMAKE_DIR}/ncnnConfig.cmake")
+        set(ncnn_DIR "${_NEXO_NCNN_CMAKE_DIR}" CACHE PATH "" FORCE)
+        find_package(ncnn QUIET)
+        if(ncnn_FOUND)
+            set(NEXO_HAVE_NCNN ON)
+            message(STATUS "Nexo4K: ncnn Vulkan enabled (${ncnn_DIR})")
+        endif()
+    else()
+        message(WARNING "Nexo4K: ncnn archive did not contain ${_NEXO_NCNN_CMAKE_DIR}; building without ncnn SR")
+    endif()
+endif()
+
+# Compile Nexo4K studio post-processing GLSL compute shader to SPIR-V into APK assets when glslc is present
+set(_NEXO_SPV_OUT "${CMAKE_CURRENT_SOURCE_DIR}/../assets/shaders/photo_post.comp.spv")
+set(_NEXO_COMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/shaders/photo_post.comp")
+set(_NEXO_SHADER_DEPS "")
+if(HOST_GLSLC AND EXISTS "${_NEXO_COMP_SRC}")
+    file(MAKE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../assets/shaders")
+    add_custom_command(
+        OUTPUT "${_NEXO_SPV_OUT}"
+        COMMAND "${HOST_GLSLC}" --target-env=vulkan1.1 -O -o "${_NEXO_SPV_OUT}" "${_NEXO_COMP_SRC}"
+        DEPENDS "${_NEXO_COMP_SRC}"
+        COMMENT "Nexo4K: Compiling photo_post.comp -> SPIR-V"
+        VERBATIM
+    )
+    set_source_files_properties("${_NEXO_SPV_OUT}" PROPERTIES GENERATED TRUE)
+    set(_NEXO_SHADER_DEPS "${_NEXO_SPV_OUT}")
+endif()
 
 add_library(
     nexo4k_native
@@ -13,20 +154,28 @@ add_library(
     photo_filters.hpp
     model_registry.hpp
     model_registry.cpp
+    sd_engine.hpp
+    sd_engine.cpp
+    sr_engine.hpp
+    sr_engine.cpp
+    face_engine.hpp
+    face_engine.cpp
     photo_upscale.cpp
     photo_hdr.cpp
     photo_engine.cpp
     video_engine.hpp
     video_engine.cpp
     nexo_jni.cpp
+    ${_NEXO_SHADER_DEPS}
 )
 
+# Enable hardware FMA contraction (-ffp-contract=fast) without sacrificing IEEE NaN/Inf safety
 target_compile_options(
     nexo4k_native
     PRIVATE
     -O3
-    -fno-fast-math
-    -ffp-contract=off
+    -ffp-contract=fast
+    -fno-math-errno
     -Wall
     -Wextra
 )
@@ -38,7 +187,6 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
         -mtune=cortex-a78
         -ftree-vectorize
         -funroll-loops
-        -fno-math-errno
     )
 endif()
 
@@ -46,6 +194,8 @@ target_include_directories(
     nexo4k_native
     PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
+    ${stablediffusion_SOURCE_DIR}
+    ${stablediffusion_SOURCE_DIR}/include
 )
 
 find_library(log-lib log)
@@ -54,9 +204,19 @@ find_library(jnigraphics-lib jnigraphics)
 target_link_libraries(
     nexo4k_native
     PRIVATE
+    stable-diffusion
     ${jnigraphics-lib}
     ${log-lib}
 )
+
+if(NEXO_HAVE_NCNN)
+    target_link_libraries(nexo4k_native PRIVATE ncnn)
+    target_compile_definitions(nexo4k_native PRIVATE NEXO_HAVE_NCNN=1)
+endif()
+
+if(NEXO_HAVE_SD_VULKAN)
+    target_compile_definitions(nexo4k_native PRIVATE NEXO_SD_VULKAN=1)
+endif()
 
 # Android 15/16+ 16 KB page size compliance (matches Play policy requirement)
 target_link_options(
@@ -64,4 +224,3 @@ target_link_options(
     PRIVATE
     "-Wl,-z,max-page-size=16384"
 )
-
