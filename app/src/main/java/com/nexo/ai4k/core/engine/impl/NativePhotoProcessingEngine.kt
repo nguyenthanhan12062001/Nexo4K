@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -63,6 +64,8 @@ class NativePhotoProcessingEngine(
         val modelsRoot = File(appContext.filesDir, "models").absolutePath
         NativePhotoBridge.loadPostShaderFromAssets(appContext)
         val adaptiveTile = DeviceTelemetryReader.computeAdaptiveTileSize(appContext, tileSize).coerceAtMost(512)
+        val settings = runBlocking(Dispatchers.IO) { settingsDataStore.settingsFlow.first() }
+        val useGpu = settings.gpuBackend != GpuBackend.CPU_FALLBACK && NativePhotoBridge.hasVulkanLoader()
         val dst = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
         return try {
             NativePhotoBridge.processBitmap(
@@ -72,7 +75,7 @@ class NativePhotoProcessingEngine(
                 tileSize = adaptiveTile,
                 previewMode = true,
                 modelsRootDir = modelsRoot,
-                useGpu = NativePhotoBridge.hasVulkanLoader(),
+                useGpu = useGpu,
                 requestHandle = handle,
             ).onFailure {
                 dst.recycle()

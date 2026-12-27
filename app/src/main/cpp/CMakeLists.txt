@@ -100,11 +100,13 @@ if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-v
     set(sd_vulkan_patched "${sd_vulkan_orig}")
 
     # 1. Resolve direct Vulkan 1.1 calls through the instance dispatcher (safe on Android API 24/26+).
+    set(_nexo_vk11_patched 0)
     foreach(_vk_fn IN ITEMS
         vkGetPhysicalDeviceFeatures2
         vkGetPhysicalDeviceProperties2
         vkGetPhysicalDeviceMemoryProperties2
     )
+        set(_vk_before "${sd_vulkan_patched}")
         string(REPLACE
             "    ${_vk_fn}("
             "    VULKAN_HPP_DEFAULT_DISPATCHER.${_vk_fn}("
@@ -113,36 +115,66 @@ if(NEXO_HAVE_SD_VULKAN AND EXISTS "${stablediffusion_SOURCE_DIR}/ggml/src/ggml-v
             "\t${_vk_fn}("
             "\tVULKAN_HPP_DEFAULT_DISPATCHER.${_vk_fn}("
             sd_vulkan_patched "${sd_vulkan_patched}")
+        if(NOT _vk_before STREQUAL sd_vulkan_patched)
+            math(EXPR _nexo_vk11_patched "${_nexo_vk11_patched} + 1")
+        endif()
     endforeach()
 
     # 2. Bind VULKAN_HPP_DEFAULT_DISPATCHER to the created logical VkDevice
     #    (aligned with upstream ggml-org/llama.cpp PR #28593 fix for null device-level pointers).
+    set(_nexo_dev_init_status "already-present")
     if(NOT sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\([ \t]*device->device[ \t]*\\)")
         string(REGEX REPLACE
-            "([ \t]*)(device->device[ \t]*=[ \t]*device->physical_device\\.createDevice\\(device_create_info\\);)"
+            "([ \t]*)(device->device[ \t]*=[ \t]*device->physical_device\\.createDevice\\([^;\r\n]+\\);)"
             "\\1\\2\n\\1// Nexo4K Android Vulkan fix: populate device-level function pointers via vkGetDeviceProcAddr\n\\1VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);"
             sd_vulkan_patched "${sd_vulkan_patched}")
         if(sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\(device->device\\)")
-            message(STATUS "Nexo4K: Patched ggml-vulkan.cpp with VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device)")
+            set(_nexo_dev_init_status "patched-device->device")
         elseif(NOT sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\([ \t]*ctx->device\\.lock\\(\\)->device[ \t]*\\)")
             string(REGEX REPLACE
-                "([ \t]*)(ctx->device\\.lock\\(\\)->device[ \t]*=[ \t]*ctx->device\\.lock\\(\\)->physical_device\\.createDevice\\(device_create_info\\);)"
+                "([ \t]*)(ctx->device\\.lock\\(\\)->device[ \t]*=[ \t]*ctx->device\\.lock\\(\\)->physical_device\\.createDevice\\([^;\r\n]+\\);)"
                 "\\1\\2\n\\1// Nexo4K Android Vulkan fix: populate device-level function pointers via vkGetDeviceProcAddr\n\\1VULKAN_HPP_DEFAULT_DISPATCHER.init(ctx->device.lock()->device);"
                 sd_vulkan_patched "${sd_vulkan_patched}")
             if(sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\(ctx->device\\.lock\\(\\)->device\\)")
-                message(STATUS "Nexo4K: Patched ggml-vulkan.cpp with VULKAN_HPP_DEFAULT_DISPATCHER.init(ctx->device.lock()->device)")
+                set(_nexo_dev_init_status "patched-ctx->device")
             else()
-                message(WARNING "Nexo4K: Could not locate createDevice(device_create_info) in ggml-vulkan.cpp for VULKAN_HPP_DEFAULT_DISPATCHER device init")
+                set(_nexo_dev_init_status "UNMATCHED")
+                string(REGEX MATCH "[^\r\n]*createDevice\\([^\r\n]*" _nexo_cd_sample "${sd_vulkan_patched}")
+                message(WARNING "Nexo4K-VK: Could not patch createDevice! First match in ggml-vulkan.cpp: ${_nexo_cd_sample}")
             endif()
         endif()
-    else()
-        message(STATUS "Nexo4K: ggml-vulkan.cpp already initializes VULKAN_HPP_DEFAULT_DISPATCHER with device->device")
     endif()
 
+    # 3. Guard buffer_device_address when vkGetBufferDeviceAddress is still null and emit
+    #    one diagnostic line into logcat (via GGML_LOG_INFO -> Nexo4KSD) for Android triage.
+    set(_nexo_diag_status "skipped")
+    if(NOT sd_vulkan_patched MATCHES "Nexo4K-VK dispatch:"
+       AND sd_vulkan_patched MATCHES "VULKAN_HPP_DEFAULT_DISPATCHER\\.init\\(device->device\\);")
+        if(sd_vulkan_patched MATCHES "device->buffer_device_address")
+            string(REPLACE
+                "VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);"
+                "VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);\n    if (!VULKAN_HPP_DEFAULT_DISPATCHER.vkGetBufferDeviceAddress) { device->buffer_device_address = false; }\n    GGML_LOG_INFO(\"Nexo4K-VK dispatch: bda=%d pfn_bda=0x%llx pfn_q2=0x%llx pfn_buf=0x%llx pfn_p2=0x%llx\\n\", (int)device->buffer_device_address, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetBufferDeviceAddress, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceQueue2, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkCreateBuffer, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties2);"
+                sd_vulkan_patched "${sd_vulkan_patched}")
+            set(_nexo_diag_status "injected-with-bda-guard")
+        else()
+            string(REPLACE
+                "VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);"
+                "VULKAN_HPP_DEFAULT_DISPATCHER.init(device->device);\n    GGML_LOG_INFO(\"Nexo4K-VK dispatch: bda=-1 pfn_bda=0x%llx pfn_q2=0x%llx pfn_buf=0x%llx pfn_p2=0x%llx\\n\", (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetBufferDeviceAddress, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceQueue2, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkCreateBuffer, (unsigned long long)(size_t)VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPhysicalDeviceProperties2);"
+                sd_vulkan_patched "${sd_vulkan_patched}")
+            set(_nexo_diag_status "injected-no-bda-field")
+        endif()
+    elseif(sd_vulkan_patched MATCHES "Nexo4K-VK dispatch:")
+        set(_nexo_diag_status "already-present")
+    endif()
+
+    set(_nexo_wrote_patch "no")
     if(NOT sd_vulkan_orig STREQUAL sd_vulkan_patched)
         file(WRITE "${sd_vulkan_src}" "${sd_vulkan_patched}")
-        message(STATUS "Nexo4K: Wrote Android VULKAN_HPP_DEFAULT_DISPATCHER patches to ggml-vulkan.cpp")
+        set(_nexo_wrote_patch "yes")
     endif()
+
+    # Emit as WARNING so Gradle always surfaces this summary in normal GitHub Actions logs.
+    message(WARNING "Nexo4K-VK [${ANDROID_ABI}]: vk11_fns_patched=${_nexo_vk11_patched}, dev_init=${_nexo_dev_init_status}, diag=${_nexo_diag_status}, wrote_file=${_nexo_wrote_patch}")
 endif()
 
 # Keep minSdk = 24: Bionic exposes posix_spawn* functions only at __ANDROID_API__ >= 28.

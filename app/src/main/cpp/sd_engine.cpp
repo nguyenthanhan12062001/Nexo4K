@@ -209,7 +209,9 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
 
     // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
     trySetBool(ctxOpt, "enable_mmap", true);
-    trySetBool(ctxOpt, "diffusion_flash_attn", true);
+    if (req.useGpu) {
+        trySetBool(ctxOpt, "diffusion_flash_attn", true);
+    }
     if (!effectiveVae.empty()) {
         trySetString(ctxOpt, "vae_path", effectiveVae.c_str());
     }
@@ -224,14 +226,19 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     if (req.lowMemoryMode || !req.useGpu) {
         trySetString(ctxOpt, "segmented_compute", "on");
     }
+    if (!req.useGpu) {
+        trySetString(ctxOpt, "backend", "cpu");
+        trySetString(ctxOpt, "params_backend", "cpu");
+    }
 
 #ifdef NEXO_SD_VULKAN
     trySetString(ctxOpt, "attn_type", req.useGpu ? "flash" : "auto");
 #endif
 
-    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, lowMem=%d, vae=%d, cn=%d, taesd=%d)",
-            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.lowMemoryMode ? 1 : 0,
-            effectiveVae.empty() ? 0 : 1, effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
+    SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, backend=%s, lowMem=%d, vae=%d, cn=%d, taesd=%d)",
+            req.modelPath.c_str(), req.threads, req.useGpu ? 1 : 0, req.useGpu ? "auto" : "cpu",
+            req.lowMemoryMode ? 1 : 0, effectiveVae.empty() ? 0 : 1,
+            effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
 
     sd_ctx_t* created = nullptr;
     const sd_status_t stCreate = sd_ctx_create(ctxOpt, &created);
@@ -521,7 +528,8 @@ bool isSdContextWarm() noexcept {
 
 const char* getSdBackendLabel() noexcept {
 #ifdef NEXO_SD_VULKAN
-    return "SD 1.5 Vulkan";
+    std::lock_guard<std::mutex> lock(gSdMutex);
+    return (gSdCache.ctx != nullptr && !gSdCache.useGpu) ? "SD 1.5 CPU NEON" : "SD 1.5 Vulkan";
 #else
     return "SD 1.5 CPU NEON";
 #endif
