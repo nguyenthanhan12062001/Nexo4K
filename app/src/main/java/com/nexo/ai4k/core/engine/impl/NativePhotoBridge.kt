@@ -44,6 +44,7 @@ object NativePhotoBridge {
     private external fun nativeRunMicroBenchmark(): Float
     private external fun nativeGetLastBackendUsed(): String
     private external fun nativeGetSdBackendLabel(): String
+    private external fun nativeGetSdLiveStatus(): String
 
     private external fun nativePrepareModelCache(
         modelsRootDir: String,
@@ -190,6 +191,9 @@ object NativePhotoBridge {
 
     fun getSdBackendLabel(): String =
         if (isLoaded) runCatching { nativeGetSdBackendLabel() }.getOrDefault("SD 1.5 CPU NEON") else "SD 1.5 CPU NEON"
+
+    fun getSdLiveStatus(): String =
+        if (isLoaded) runCatching { nativeGetSdLiveStatus() }.getOrDefault("") else ""
 
     fun prepareModelCache(modelsRootDir: String, packId: String, useGpu: Boolean): Boolean =
         if (isLoaded) {

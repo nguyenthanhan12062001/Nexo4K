@@ -7,6 +7,8 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <mutex>
@@ -43,9 +45,66 @@ struct ProgressBridgeState {
 };
 
 std::mutex gSdMutex;
+std::mutex gSdStatusMutex;
+std::string gSdLiveStatus;
 std::once_flag gSdLogOnce;
 std::atomic<bool> gVulkanFaulted{false};
+std::atomic<bool> gSdActiveUseGpu{false};
+std::atomic<bool> gSdActiveHasCtx{false};
+std::atomic<int32_t> gSdActiveThreads{0};
+// 0=load, 1=vae_enc, 2=clip, 3=unet, 4=hires, 5=vae_dec, 6=fallback
+std::atomic<int32_t> gSdCurrentPhase{0};
+std::atomic<int32_t> gSdLastStep{0};
+std::atomic<int32_t> gSdLastTotalSteps{0};
+std::atomic<int32_t> gSdTileCount{0};
 SdContextCache gSdCache;
+
+void setSdLiveStatus(const char* stageDetail) {
+    if (!stageDetail || stageDetail[0] == '\0') {
+        std::lock_guard<std::mutex> statusLock(gSdStatusMutex);
+        gSdLiveStatus.clear();
+        return;
+    }
+    char backendTag[48];
+#ifdef NEXO_SD_VULKAN
+    if (gSdActiveUseGpu.load(std::memory_order_relaxed)) {
+        std::snprintf(backendTag, sizeof(backendTag), "Vulkan0");
+    } else {
+        const int32_t threads = gSdActiveThreads.load(std::memory_order_relaxed);
+        if (threads > 0) {
+            std::snprintf(backendTag, sizeof(backendTag), "CPU NEON %dT", threads);
+        } else {
+            std::snprintf(backendTag, sizeof(backendTag), "CPU NEON");
+        }
+    }
+#else
+    const int32_t threads = gSdActiveThreads.load(std::memory_order_relaxed);
+    if (threads > 0) {
+        std::snprintf(backendTag, sizeof(backendTag), "CPU NEON %dT", threads);
+    } else {
+        std::snprintf(backendTag, sizeof(backendTag), "CPU NEON");
+    }
+#endif
+    char full[192];
+    if (gSdCurrentPhase.load(std::memory_order_relaxed) == 6) {
+        std::snprintf(full, sizeof(full), "%s", stageDetail);
+    } else {
+        std::snprintf(full, sizeof(full), "%s · %s", backendTag, stageDetail);
+    }
+    std::lock_guard<std::mutex> statusLock(gSdStatusMutex);
+    gSdLiveStatus.assign(full);
+}
+
+struct SdStatusScopeGuard {
+    ~SdStatusScopeGuard() {
+        gSdCurrentPhase.store(0, std::memory_order_relaxed);
+        gSdLastStep.store(0, std::memory_order_relaxed);
+        gSdLastTotalSteps.store(0, std::memory_order_relaxed);
+        gSdTileCount.store(0, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> statusLock(gSdStatusMutex);
+        gSdLiveStatus.clear();
+    }
+};
 
 void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) {
     if (!text) return;
@@ -54,6 +113,98 @@ void sdLogBridge(enum sd_log_level_t level, const char* text, void* /* data */) 
         std::strstr(text, "createComputePipeline") != nullptr ||
         std::strstr(text, "Failed to link shaders") != nullptr) {
         gVulkanFaulted.store(true);
+        gSdCurrentPhase.store(6, std::memory_order_relaxed);
+        setSdLiveStatus("Vulkan lỗi shader → đang chuyển CPU NEON…");
+    } else if (std::strstr(text, "Initializing backend: Vulkan0") != nullptr) {
+        gSdActiveUseGpu.store(true, std::memory_order_relaxed);
+        gSdCurrentPhase.store(0, std::memory_order_relaxed);
+        setSdLiveStatus("Khởi tạo GPU Adreno Vulkan0…");
+    } else if (std::strstr(text, "Initializing backend: CPU") != nullptr) {
+        gSdActiveUseGpu.store(false, std::memory_order_relaxed);
+        gSdCurrentPhase.store(0, std::memory_order_relaxed);
+        setSdLiveStatus("Khởi tạo backend CPU NEON…");
+    } else if (std::strstr(text, "conv2d direct auto:") != nullptr) {
+        setSdLiveStatus("Đang đo tối ưu Conv2D…");
+    } else if (std::strstr(text, "conv3d direct auto:") != nullptr) {
+        setSdLiveStatus("Đang đo tối ưu Conv3D…");
+    } else if (std::strstr(text, "auto-fit plan:") != nullptr) {
+        setSdLiveStatus("Lập kế hoạch bộ nhớ mô hình…");
+    } else if (std::strstr(text, "VAE encode tile size:") != nullptr) {
+        gSdCurrentPhase.store(1, std::memory_order_relaxed);
+        gSdTileCount.store(0, std::memory_order_relaxed);
+        setSdLiveStatus("Chuẩn bị mã hóa ảnh gốc (VAE Encode)…");
+    } else if (const char* procPtr = std::strstr(text, "processing ")) {
+        if (std::strstr(procPtr, " tiles") != nullptr) {
+            const int32_t tiles = std::atoi(procPtr + 11);
+            if (tiles > 0) {
+                gSdTileCount.store(tiles, std::memory_order_relaxed);
+                char buf[96];
+                if (gSdCurrentPhase.load(std::memory_order_relaxed) <= 1) {
+                    std::snprintf(buf, sizeof(buf), "VAE Encode ảnh gốc (%d ô)…", tiles);
+                } else {
+                    std::snprintf(buf, sizeof(buf), "VAE Decode xuất ảnh (%d ô)…", tiles);
+                }
+                setSdLiveStatus(buf);
+            }
+        }
+    } else if (std::strstr(text, "clip executing segment") != nullptr) {
+        gSdCurrentPhase.store(2, std::memory_order_relaxed);
+        setSdLiveStatus("CLIP đang mã hóa prompt…");
+    } else if (std::strstr(text, "encode_prompt completed") != nullptr) {
+        setSdLiveStatus("CLIP mã hóa prompt xong");
+    } else if (const char* sampPtr = std::strstr(text, "sampling started:")) {
+        gSdCurrentPhase.store(3, std::memory_order_relaxed);
+        gSdLastStep.store(0, std::memory_order_relaxed);
+        if (const char* stepsPtr = std::strstr(sampPtr, "steps=")) {
+            const int32_t total = std::atoi(stepsPtr + 6);
+            if (total > 0) {
+                gSdLastTotalSteps.store(total, std::memory_order_relaxed);
+                char buf[96];
+                std::snprintf(buf, sizeof(buf), "UNet bắt đầu bước 1/%d…", total);
+                setSdLiveStatus(buf);
+            } else {
+                setSdLiveStatus("UNet bắt đầu khử nhiễu…");
+            }
+        } else {
+            setSdLiveStatus("UNet bắt đầu khử nhiễu…");
+        }
+    } else if (std::strstr(text, "unet executing segment") != nullptr) {
+        gSdCurrentPhase.store(3, std::memory_order_relaxed);
+        const int32_t total = gSdLastTotalSteps.load(std::memory_order_relaxed);
+        const int32_t last = gSdLastStep.load(std::memory_order_relaxed);
+        if (total > 0) {
+            const int32_t activeStep = std::clamp(last + 1, 1, total);
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "UNet đang tính bước %d/%d…", activeStep, total);
+            setSdLiveStatus(buf);
+        } else {
+            setSdLiveStatus("UNet đang tính toán…");
+        }
+    } else if (std::strstr(text, "vae executing segment") != nullptr) {
+        const int32_t tiles = gSdTileCount.load(std::memory_order_relaxed);
+        char buf[96];
+        if (gSdCurrentPhase.load(std::memory_order_relaxed) <= 1) {
+            if (tiles > 0) {
+                std::snprintf(buf, sizeof(buf), "VAE Encode đang chạy (%d ô)…", tiles);
+            } else {
+                std::snprintf(buf, sizeof(buf), "VAE Encode đang chạy…");
+            }
+        } else {
+            gSdCurrentPhase.store(5, std::memory_order_relaxed);
+            if (tiles > 0) {
+                std::snprintf(buf, sizeof(buf), "VAE Decode đang xuất ảnh (%d ô)…", tiles);
+            } else {
+                std::snprintf(buf, sizeof(buf), "VAE Decode đang xuất ảnh…");
+            }
+        }
+        setSdLiveStatus(buf);
+    } else if (std::strstr(text, "loading tensors completed") != nullptr) {
+        const int32_t phase = gSdCurrentPhase.load(std::memory_order_relaxed);
+        if (phase == 0) {
+            setSdLiveStatus("Đã nạp trọng số mô hình…");
+        } else if (phase == 3) {
+            setSdLiveStatus("Đã nạp trọng số UNet…");
+        }
     }
     const int prio = (level == SD_LOG_ERROR) ? ANDROID_LOG_ERROR
                    : (level == SD_LOG_WARN) ? ANDROID_LOG_WARN
@@ -67,10 +218,43 @@ void sdProgressBridge(const sd_generation_progress_t* progress, void* data) {
     if (state->ctx && state->isCancelled && (*state->isCancelled) && (*state->isCancelled)()) {
         sd_cancel_generation(state->ctx, SD_CANCEL_ALL);
     }
-    if (!state->callback || !(*state->callback)) return;
-    if (progress->stage && std::strcmp(progress->stage, "sampling") != 0) {
+    const char* stageName = progress->stage ? progress->stage : "";
+    const bool isSampling = (std::strcmp(stageName, "sampling") == 0);
+    if (!isSampling) {
+        if (stageName[0] != '\0') {
+            char buf[96];
+            const char* prettyStage = stageName;
+            if (std::strstr(stageName, "clip") != nullptr || std::strstr(stageName, "prompt") != nullptr) {
+                gSdCurrentPhase.store(2, std::memory_order_relaxed);
+                prettyStage = "CLIP mã hóa prompt";
+            } else if (std::strstr(stageName, "vae_encode") != nullptr) {
+                gSdCurrentPhase.store(1, std::memory_order_relaxed);
+                prettyStage = "VAE Encode";
+            } else if (std::strstr(stageName, "vae_decode") != nullptr) {
+                gSdCurrentPhase.store(5, std::memory_order_relaxed);
+                prettyStage = "VAE Decode";
+            } else if (std::strstr(stageName, "vae") != nullptr) {
+                prettyStage = (gSdCurrentPhase.load(std::memory_order_relaxed) <= 1) ? "VAE Encode" : "VAE Decode";
+            } else if (std::strstr(stageName, "hires") != nullptr) {
+                gSdCurrentPhase.store(4, std::memory_order_relaxed);
+                prettyStage = "Hi-Res Fix";
+            }
+            if (progress->total > 0) {
+                std::snprintf(
+                    buf,
+                    sizeof(buf),
+                    "%s %lld/%lld",
+                    prettyStage,
+                    static_cast<long long>(std::clamp<int64_t>(progress->completed, 0, progress->total)),
+                    static_cast<long long>(progress->total));
+            } else {
+                std::snprintf(buf, sizeof(buf), "%s…", prettyStage);
+            }
+            setSdLiveStatus(buf);
+        }
         return;
     }
+
     const int32_t safeTotal = progress->total > 0
         ? static_cast<int32_t>(std::min<int64_t>(progress->total, 1000000))
         : state->fallbackTotal;
@@ -78,6 +262,19 @@ void sdProgressBridge(const sd_generation_progress_t* progress, void* data) {
         static_cast<int32_t>(std::clamp<int64_t>(progress->completed, 0, safeTotal)),
         0,
         safeTotal);
+    gSdCurrentPhase.store(3, std::memory_order_relaxed);
+    gSdLastStep.store(safeStep, std::memory_order_relaxed);
+    gSdLastTotalSteps.store(safeTotal, std::memory_order_relaxed);
+    {
+        char buf[96];
+        if (safeStep <= 0) {
+            std::snprintf(buf, sizeof(buf), "UNet đang tính bước 1/%d…", safeTotal);
+        } else {
+            std::snprintf(buf, sizeof(buf), "UNet xong bước %d/%d", safeStep, safeTotal);
+        }
+        setSdLiveStatus(buf);
+    }
+    if (!state->callback || !(*state->callback)) return;
     (*state->callback)(safeStep, safeTotal);
 }
 
@@ -191,11 +388,18 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
                      gSdCache.fileSize == fsize &&
                      gSdCache.useGpu == effectiveUseGpu &&
                      gSdCache.lowMemoryMode == req.lowMemoryMode;
-    if (hit) return true;
+    gSdActiveThreads.store(std::clamp(req.threads, 1, 8), std::memory_order_relaxed);
+    if (hit) {
+        gSdActiveUseGpu.store(gSdCache.useGpu, std::memory_order_relaxed);
+        gSdActiveHasCtx.store(true, std::memory_order_relaxed);
+        setSdLiveStatus("Mô hình sẵn sàng, đang khởi chạy…");
+        return true;
+    }
 
     if (gSdCache.ctx != nullptr) {
         sd_ctx_free(gSdCache.ctx);
         gSdCache = SdContextCache{};
+        gSdActiveHasCtx.store(false, std::memory_order_relaxed);
     }
 
     std::call_once(gSdLogOnce, []() {
@@ -218,9 +422,6 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
 
     // Memory-saving options crucial for 8GB Android phones (e.g., Snapdragon 778G / Adreno 642L)
     trySetBool(ctxOpt, "enable_mmap", true);
-    if (effectiveUseGpu) {
-        trySetBool(ctxOpt, "diffusion_flash_attn", true);
-    }
     if (!effectiveVae.empty()) {
         trySetString(ctxOpt, "vae_path", effectiveVae.c_str());
     }
@@ -232,7 +433,7 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     if (!effectiveControlNet.empty()) {
         trySetString(ctxOpt, "control_net_path", effectiveControlNet.c_str());
     }
-    if (req.lowMemoryMode || !effectiveUseGpu) {
+    if (req.lowMemoryMode) {
         trySetString(ctxOpt, "segmented_compute", "on");
     }
     if (!effectiveUseGpu) {
@@ -241,13 +442,19 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     }
 
 #ifdef NEXO_SD_VULKAN
-    trySetString(ctxOpt, "attn_type", effectiveUseGpu ? "flash" : "auto");
+    // Adreno 642L (EV031.35.01.12) fails to link ggml-vulkan's flash_attn_f32_f16_aligned shader.
+    // Use standard attention on Vulkan while keeping auto flash attention enabled on CPU NEON.
+    trySetString(ctxOpt, "attn_type", effectiveUseGpu ? "off" : "auto");
 #endif
 
     SD_LOGI("Loading SD 1.5 checkpoint: %s (threads=%d, gpu=%d, backend=%s, lowMem=%d, vae=%d, cn=%d, taesd=%d)",
             req.modelPath.c_str(), req.threads, effectiveUseGpu ? 1 : 0, effectiveUseGpu ? "auto" : "cpu",
             req.lowMemoryMode ? 1 : 0, effectiveVae.empty() ? 0 : 1,
             effectiveControlNet.empty() ? 0 : 1, req.taesdPath.empty() ? 0 : 1);
+
+    gSdActiveUseGpu.store(effectiveUseGpu, std::memory_order_relaxed);
+    gSdCurrentPhase.store(0, std::memory_order_relaxed);
+    setSdLiveStatus("Đang nạp mô hình SD 1.5…");
 
     sd_ctx_t* created = nullptr;
     const sd_status_t stCreate = sd_ctx_create(ctxOpt, &created);
@@ -270,6 +477,9 @@ bool ensureContextLocked(const SdGenerateRequest& req, std::string* outError) {
     gSdCache.fileSize = fsize;
     gSdCache.useGpu = effectiveUseGpu;
     gSdCache.lowMemoryMode = req.lowMemoryMode;
+    gSdActiveUseGpu.store(effectiveUseGpu, std::memory_order_relaxed);
+    gSdActiveHasCtx.store(true, std::memory_order_relaxed);
+    setSdLiveStatus("Đã nạp mô hình SD 1.5…");
     return true;
 }
 
@@ -310,13 +520,26 @@ ErrorCode runStableDiffusionGenerate(
     if (isCancelled && isCancelled()) return ErrorCode::kCancelled;
 
     std::lock_guard<std::mutex> lock(gSdMutex);
+    SdStatusScopeGuard statusScope;
+    gSdActiveThreads.store(std::clamp(req.threads, 1, 8), std::memory_order_relaxed);
+    gSdLastStep.store(0, std::memory_order_relaxed);
+    gSdLastTotalSteps.store(std::clamp(req.steps, 4, 40), std::memory_order_relaxed);
+    gSdTileCount.store(0, std::memory_order_relaxed);
+    gSdCurrentPhase.store(0, std::memory_order_relaxed);
+    gSdActiveUseGpu.store(req.useGpu && !gVulkanFaulted.load(), std::memory_order_relaxed);
+    setSdLiveStatus("Đang khởi động engine SD 1.5…");
+
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (!ensureContextLocked(req, outError)) {
             if (attempt == 0 && req.useGpu && gVulkanFaulted.load()) {
                 if (gSdCache.ctx != nullptr) {
                     sd_ctx_free(gSdCache.ctx);
                     gSdCache = SdContextCache{};
+                    gSdActiveHasCtx.store(false, std::memory_order_relaxed);
                 }
+                gSdActiveUseGpu.store(false, std::memory_order_relaxed);
+                gSdCurrentPhase.store(6, std::memory_order_relaxed);
+                setSdLiveStatus("Vulkan lỗi → tự động chuyển CPU NEON…");
                 SD_LOGE("Vulkan context init failed; latching CPU NEON fallback and retrying once");
                 continue;
             }
@@ -451,6 +674,14 @@ ErrorCode runStableDiffusionGenerate(
     };
     sd_ctx_set_progress_callback(gSdCache.ctx, sdProgressBridge, &progressState, nullptr);
 
+    if (hasInit) {
+        gSdCurrentPhase.store(1, std::memory_order_relaxed);
+        setSdLiveStatus("Đang chuẩn bị ảnh gốc cho Img2Img…");
+    } else {
+        gSdCurrentPhase.store(2, std::memory_order_relaxed);
+        setSdLiveStatus("Đang chuẩn bị mã hóa prompt…");
+    }
+
     sd_result_t* result = nullptr;
     const sd_status_t genStatus = sd_generate_image(gSdCache.ctx, imgOpt, &result);
     sd_ctx_set_progress_callback(gSdCache.ctx, nullptr, nullptr, nullptr);
@@ -468,6 +699,10 @@ ErrorCode runStableDiffusionGenerate(
         if (attempt == 0 && gSdCache.useGpu && gVulkanFaulted.load() && !(isCancelled && isCancelled())) {
             sd_ctx_free(gSdCache.ctx);
             gSdCache = SdContextCache{};
+            gSdActiveHasCtx.store(false, std::memory_order_relaxed);
+            gSdActiveUseGpu.store(false, std::memory_order_relaxed);
+            gSdCurrentPhase.store(6, std::memory_order_relaxed);
+            setSdLiveStatus("Vulkan lỗi shader → đang chuyển CPU NEON…");
             SD_LOGE("Vulkan execution failed (shader/device lost); latching session CPU NEON fallback and retrying once");
             continue;
         }
@@ -554,11 +789,17 @@ bool isSdContextWarm() noexcept {
 
 const char* getSdBackendLabel() noexcept {
 #ifdef NEXO_SD_VULKAN
-    std::lock_guard<std::mutex> lock(gSdMutex);
-    return (gSdCache.ctx != nullptr && !gSdCache.useGpu) ? "SD 1.5 CPU NEON" : "SD 1.5 Vulkan";
+    return (gSdActiveHasCtx.load(std::memory_order_relaxed) && !gSdActiveUseGpu.load(std::memory_order_relaxed))
+        ? "SD 1.5 CPU NEON"
+        : "SD 1.5 Vulkan";
 #else
     return "SD 1.5 CPU NEON";
 #endif
+}
+
+std::string getSdLiveStatus() {
+    std::lock_guard<std::mutex> statusLock(gSdStatusMutex);
+    return gSdLiveStatus;
 }
 
 void releaseSdContext() noexcept {
@@ -567,6 +808,9 @@ void releaseSdContext() noexcept {
         sd_ctx_free(gSdCache.ctx);
         gSdCache = SdContextCache{};
     }
+    gSdActiveHasCtx.store(false, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> statusLock(gSdStatusMutex);
+    gSdLiveStatus.clear();
 }
 
 }  // namespace nexo

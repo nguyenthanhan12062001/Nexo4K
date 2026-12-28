@@ -25,6 +25,9 @@ set(GGML_AVX OFF CACHE BOOL "" FORCE)
 set(GGML_AVX2 OFF CACHE BOOL "" FORCE)
 set(GGML_FMA OFF CACHE BOOL "" FORCE)
 set(GGML_F16C OFF CACHE BOOL "" FORCE)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_ARM_ARCH "armv8.2-a+dotprod+fp16" CACHE STRING "" FORCE)
+endif()
 
 # Locate Android NDK bundled glslc host shader compiler across host OS folders
 file(GLOB _NEXO_NDK_GLSLC_DIRS "${ANDROID_NDK}/shader-tools/*")

@@ -98,6 +98,12 @@ bool isSdContextWarm() noexcept;
 const char* getSdBackendLabel() noexcept;
 
 /**
+ * Returns a real-time, non-blocking snapshot of the active SD backend and stage
+ * (e.g. "CPU NEON · 8T · UNet đang tính bước 1/12"). Safe to poll during inference.
+ */
+std::string getSdLiveStatus();
+
+/**
  * Releases any cached sd_ctx_t and frees all model/VRAM allocations.
  */
 void releaseSdContext() noexcept;

@@ -23,14 +23,19 @@ import com.nexo.ai4k.core.model.PhotoConfig
 import com.nexo.ai4k.core.model.ProcessingState
 import com.nexo.ai4k.core.model.Step
 import com.nexo.ai4k.core.model.StepStatus
+import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
@@ -204,6 +209,24 @@ class NativePhotoProcessingEngine(
             }
             dstBitmap = Bitmap.createBitmap(dstW, dstH, dstConfig)
 
+            val isRecreate = config.level == EnhancementLevel.RECREATE
+            val sdStartMs = SystemClock.elapsedRealtime()
+            val lastDiffusionStage = AtomicReference<PhotoStageId?>(null)
+            val lastDiffusionState = AtomicReference<ProcessingState?>(null)
+            fun formatLiveDiffusionDetail(workDone: Int, workTotal: Int): String {
+                val elapsedSec = ((SystemClock.elapsedRealtime() - sdStartMs) / 1000L).toInt().coerceAtLeast(0)
+                val live = NativePhotoBridge.getSdLiveStatus()
+                if (live.isNotBlank()) {
+                    return "$live · ${elapsedSec}s"
+                }
+                val fallback = localizedContext.getString(
+                    R.string.native_stage_diffusion_step,
+                    workDone,
+                    workTotal,
+                )
+                return "$fallback · ${elapsedSec}s"
+            }
+
             val listener = object : NativeProgressListener {
                 override fun onProgress(
                     stageCode: Int,
@@ -215,15 +238,12 @@ class NativePhotoProcessingEngine(
                     etaSeconds: Int,
                 ) {
                     val stage = PhotoStageId.fromNative(stageCode)
+                    lastDiffusionStage.set(stage)
                     val mappedIdx = stageOrder.indexOf(stage).takeIf { it >= 0 }
                         ?: stageIndex.coerceIn(0, stageOrder.lastIndex)
                     val detail = when (stage) {
                         PhotoStageId.PREPARE -> "${srcBitmap?.width ?: 0}×${srcBitmap?.height ?: 0} → ${dstW}×${dstH}"
-                        PhotoStageId.DIFFUSION -> localizedContext.getString(
-                            R.string.native_stage_diffusion_step,
-                            workDone,
-                            workTotal,
-                        )
+                        PhotoStageId.DIFFUSION -> formatLiveDiffusionDetail(workDone, workTotal)
                         PhotoStageId.FACE_RESTORE -> localizedContext.getString(R.string.native_stage_face_restore)
                         PhotoStageId.DENOISE,
                         PhotoStageId.UPSCALE,
@@ -238,38 +258,72 @@ class NativePhotoProcessingEngine(
                             workTotal,
                         )
                     }
-                    trySend(
-                        ProcessingState(
-                            progress = (overallProgress * 0.94f).coerceIn(0.01f, 0.94f),
-                            etaSeconds = etaSeconds.takeIf { it > 0 },
-                            steps = buildSteps(mappedIdx, completed = false),
-                            stageDetail = detail,
-                        ),
+                    val state = ProcessingState(
+                        progress = (overallProgress * 0.94f).coerceIn(0.01f, 0.94f),
+                        etaSeconds = etaSeconds.takeIf { it > 0 },
+                        steps = buildSteps(mappedIdx, completed = false),
+                        stageDetail = detail,
                     )
+                    if (stage == PhotoStageId.DIFFUSION) {
+                        lastDiffusionState.set(state)
+                    }
+                    trySend(state)
                 }
             }
 
             NativePhotoBridge.setWorkerLimit(adaptiveWorkers)
             NativePhotoBridge.loadPostShaderFromAssets(appContext)
-            val packId = if (config.level == EnhancementLevel.RECREATE) "dreamshaper_sd15" else "core_sr"
+            val packId = if (isRecreate) "dreamshaper_sd15" else "core_sr"
             NativePhotoBridge.prepareModelCache(
                 modelsRootDir = modelsRoot,
                 packId = packId,
                 useGpu = useGpu,
             )
 
-            val result = NativePhotoBridge.processBitmap(
-                srcBitmap = srcBitmap,
-                dstBitmap = dstBitmap,
-                config = config,
-                tileSize = adaptiveTile,
-                previewMode = false,
-                modelsRootDir = modelsRoot,
-                useGpu = useGpu,
-                sdResolution = if (availRam < 2.5f) 384 else 512,
-                requestHandle = exportHandle,
-                progressListener = listener,
-            )
+            val sdStatusPoller = if (isRecreate) {
+                launch(Dispatchers.IO) {
+                    while (isActive) {
+                        delay(750L)
+                        val stage = lastDiffusionStage.get()
+                        if (stage != null && stage != PhotoStageId.DIFFUSION) {
+                            continue
+                        }
+                        val live = NativePhotoBridge.getSdLiveStatus()
+                        if (live.isBlank()) {
+                            continue
+                        }
+                        val elapsedSec = ((SystemClock.elapsedRealtime() - sdStartMs) / 1000L).toInt().coerceAtLeast(0)
+                        val base = lastDiffusionState.get() ?: ProcessingState(
+                            progress = 0.09f,
+                            etaSeconds = null,
+                            steps = buildSteps(
+                                stageOrder.indexOf(PhotoStageId.DIFFUSION).coerceAtLeast(0),
+                                completed = false,
+                            ),
+                        )
+                        trySend(base.copy(stageDetail = "$live · ${elapsedSec}s"))
+                    }
+                }
+            } else {
+                null
+            }
+
+            val result = try {
+                NativePhotoBridge.processBitmap(
+                    srcBitmap = srcBitmap,
+                    dstBitmap = dstBitmap,
+                    config = config,
+                    tileSize = adaptiveTile,
+                    previewMode = false,
+                    modelsRootDir = modelsRoot,
+                    useGpu = useGpu,
+                    sdResolution = if (availRam < 2.5f) 384 else 512,
+                    requestHandle = exportHandle,
+                    progressListener = listener,
+                )
+            } finally {
+                sdStatusPoller?.cancel()
+            }
 
             val processed = result.getOrThrow()
             var backendUsed = NativePhotoBridge.getLastBackendUsed().ifBlank { "AgX + OkLab NEON" }

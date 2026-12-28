@@ -298,6 +298,12 @@ Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeGetSdBackendLabel(JN
     return env->NewStringUTF(nexo::getSdBackendLabel());
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativeGetSdLiveStatus(JNIEnv* env, jobject) {
+    const std::string status = nexo::getSdLiveStatus();
+    return env->NewStringUTF(status.c_str());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_nexo_ai4k_core_engine_impl_NativePhotoBridge_nativePrepareModelCache(
     JNIEnv* env, jobject, jstring modelsRootDir, jstring packId, jboolean useGpu) {

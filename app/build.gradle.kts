@@ -31,7 +31,11 @@ android {
 
     externalNativeBuild {
       cmake {
-        arguments("-DANDROID_STL=c++_shared", "-DANDROID_CPP_FEATURES=exceptions rtti")
+        arguments(
+          "-DCMAKE_BUILD_TYPE=Release",
+          "-DANDROID_STL=c++_shared",
+          "-DANDROID_CPP_FEATURES=exceptions rtti",
+        )
         cppFlags("-fexceptions -frtti")
       }
     }

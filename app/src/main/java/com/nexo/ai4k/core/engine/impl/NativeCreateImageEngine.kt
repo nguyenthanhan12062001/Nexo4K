@@ -18,16 +18,21 @@ import com.nexo.ai4k.core.model.GpuBackend
 import com.nexo.ai4k.core.model.PhotoConfig
 import com.nexo.ai4k.core.model.SdSampler
 import com.nexo.ai4k.core.model.Txt2ImgConfig
+import android.os.SystemClock
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 data class CreateGenerationProgress(
     val progress: Float = 0f,
@@ -124,6 +129,31 @@ class NativeCreateImageEngine(
             val hasPostUpscale = config.enableAutoUpscale4k
             val sdWeightInFlow = if (hasPostUpscale) 0.72f else 0.96f
 
+            val sdStartMs = SystemClock.elapsedRealtime()
+            val lastSnapshot = AtomicReference(
+                CreateGenerationProgress(
+                    progress = 0.02f,
+                    step = 0,
+                    totalSteps = config.steps,
+                    stageDetail = localizedContext.getString(R.string.create_stage_loading_model),
+                ),
+            )
+            fun formatLiveSdDetail(workDone: Int, workTotal: Int): String {
+                val elapsedSec = ((SystemClock.elapsedRealtime() - sdStartMs) / 1000L).toInt().coerceAtLeast(0)
+                val live = NativePhotoBridge.getSdLiveStatus().ifBlank {
+                    if (workTotal > 0 && workDone > 0) {
+                        localizedContext.getString(
+                            R.string.create_stage_sampling_fmt,
+                            workDone.coerceAtMost(workTotal),
+                            workTotal,
+                        )
+                    } else {
+                        localizedContext.getString(R.string.create_stage_loading_model)
+                    }
+                }
+                return "$live · ${elapsedSec}s"
+            }
+
             val sdListener = object : NativeProgressListener {
                 override fun onProgress(
                     stageCode: Int,
@@ -134,50 +164,57 @@ class NativeCreateImageEngine(
                     overallProgress: Float,
                     etaSeconds: Int,
                 ) {
-                    val label = if (workTotal > 0 && workDone > 0) {
-                        localizedContext.getString(
-                            R.string.create_stage_sampling_fmt,
-                            workDone.coerceAtMost(workTotal),
-                            workTotal,
-                        )
-                    } else {
-                        localizedContext.getString(R.string.create_stage_loading_model)
-                    }
+                    val snapshot = CreateGenerationProgress(
+                        progress = (overallProgress * sdWeightInFlow).coerceIn(0.02f, sdWeightInFlow),
+                        step = workDone,
+                        totalSteps = workTotal,
+                        etaSeconds = etaSeconds.takeIf { it > 0 },
+                        stageDetail = formatLiveSdDetail(workDone, workTotal),
+                    )
+                    lastSnapshot.set(snapshot)
+                    trySend(snapshot)
+                }
+            }
+
+            val statusPoller = launch(Dispatchers.IO) {
+                while (isActive) {
+                    delay(750L)
+                    val snap = lastSnapshot.get()
                     trySend(
-                        CreateGenerationProgress(
-                            progress = (overallProgress * sdWeightInFlow).coerceIn(0.02f, sdWeightInFlow),
-                            step = workDone,
-                            totalSteps = workTotal,
-                            etaSeconds = etaSeconds.takeIf { it > 0 },
-                            stageDetail = label,
+                        snap.copy(
+                            stageDetail = formatLiveSdDetail(snap.step, snap.totalSteps),
                         ),
                     )
                 }
             }
 
             val effectiveSampler = if (config.useLcmLora) SdSampler.LCM else config.sampler
-            val sdResult = NativePhotoBridge.generateTextToImage(
-                dstBitmap = sdBitmap,
-                genWidth = baseW,
-                genHeight = baseH,
-                steps = config.steps,
-                cfgScale = config.cfgScale,
-                clipSkip = config.clipSkip,
-                samplerId = effectiveSampler.nativeId,
-                seed = config.seed,
-                useGpu = useGpu,
-                lowMemoryMode = isLowMem,
-                enableHiResFix = config.enableHiResFix,
-                hiResDenoise = config.hiResDenoise,
-                useLcmLora = config.useLcmLora || effectiveSampler == SdSampler.LCM,
-                lcmLoraWeight = config.lcmLoraWeight,
-                useCustomVae = config.useCustomVae,
-                prompt = effectivePrompt,
-                negativePrompt = effectiveNeg,
-                modelsRootDir = modelsRoot,
-                requestHandle = handle,
-                progressListener = sdListener,
-            ).getOrThrow()
+            val sdResult = try {
+                NativePhotoBridge.generateTextToImage(
+                    dstBitmap = sdBitmap,
+                    genWidth = baseW,
+                    genHeight = baseH,
+                    steps = config.steps,
+                    cfgScale = config.cfgScale,
+                    clipSkip = config.clipSkip,
+                    samplerId = effectiveSampler.nativeId,
+                    seed = config.seed,
+                    useGpu = useGpu,
+                    lowMemoryMode = isLowMem,
+                    enableHiResFix = config.enableHiResFix,
+                    hiResDenoise = config.hiResDenoise,
+                    useLcmLora = config.useLcmLora || effectiveSampler == SdSampler.LCM,
+                    lcmLoraWeight = config.lcmLoraWeight,
+                    useCustomVae = config.useCustomVae,
+                    prompt = effectivePrompt,
+                    negativePrompt = effectiveNeg,
+                    modelsRootDir = modelsRoot,
+                    requestHandle = handle,
+                    progressListener = sdListener,
+                ).getOrThrow()
+            } finally {
+                statusPoller.cancel()
+            }
 
             var finalBitmap = sdResult.bitmap
             var backendUsed = sdResult.backendUsed
